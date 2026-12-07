@@ -138,7 +138,7 @@ const duration = ms => {
   const m = Math.floor(Math.max(0, ms) / 60000);
   return m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`;
 };
-const compactTokens = n => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+const compactTokens = n => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
 
 const icon = (t, program, size = 18) => program?.icon
   ? (program.tint ? svg(program.icon).text_color(t.foreground) : image(program.icon)).size(size).flex_none()
@@ -162,9 +162,9 @@ const CARD_ITEMS = [
   { id: "branch", label: "Branch", help: "Its git branch. Blue with a layers icon in a worktree; a merge or rebase in progress shows next to it." },
   { id: "model", label: "Model", help: "The Claude model, in a color of its own." },
   { id: "effort", label: "Effort", help: "The reasoning effort." },
-  { id: "window", label: "Context window", help: "The context window's size (200k, 1M)." },
+  { id: "window", label: "Context window", help: "The context window's size (200K, 1M). When the agent auto-compacts sooner, where it compacts first (400K/1M)." },
   { id: "space", label: "Space", help: "Its Herdr space. Not shown while the board shows one space." },
-  { id: "context", label: "Context bar", help: "How full its context is. The colors follow the Display tab's ramp." },
+  { id: "context", label: "Context bar", help: "How full its context is, up to where it auto-compacts (Claude Code's own percent). The colors follow the Display tab's ramp." },
 ];
 const CARD_DEFAULT = {
   lines: [
@@ -257,7 +257,7 @@ const topLayout = (c) => {
 // the settings' example builds a made-up one.
 //   m: { address, program, name, color (its lane's), shown, flash (0..1 while it glows, else null),
 //        laneTime {text, color}, why {icon, label, color, tip}, launched (n), openedBy, openedByName, folder, branch {name, worktree, state},
-//        model, programName (without a model), effort, window, space, context {pct},
+//        model, programName (without a model), effort, window, compactAt, space, context {pct},
 //        rows [{ kind: "task", type, text, startTime } | { kind: "shell", text, muted, startTime, waits }
 //              | { kind: "monitor", text, muted, event, eventAt, startTime, expiresAt }] }
 //   o: { layout, onClick, onRightClick, pick (id => …: the example's badges are clickable), picked (an id),
@@ -294,7 +294,9 @@ const renderCard = (m, t, o = {}) => {
       .when(Boolean(m.branch.state), (el) => el.child(div().flex_none().text_color(t.blocked).font_semibold().child(m.branch.state))),
     model: () => (m.model ? modelBadge(t, m.model) : badge(t).child(m.programName ?? "")),
     effort: () => m.effort && effortBadge(t, m.effort),
-    window: () => Number.isFinite(m.window) && badge(t).child(compactTokens(m.window)),
+    // Claude Code auto-compacts near 400K on 1M models (2.1.334+): then the badge reads 400K/1M.
+    window: () => Number.isFinite(m.window) && badge(t).child(Number.isFinite(m.compactAt) && m.compactAt < m.window
+      ? `${compactTokens(m.compactAt)}/${compactTokens(m.window)}` : compactTokens(m.window)),
     space: () => m.space && badge(t).flex_shrink(1).min_w(0).text_color(t.muted).child(div().max_w(120).truncate().child(m.space)),
     context: () => m.context && badge(t).when(warm, (el) => el.bg(alpha(ctx, "26")))
       // Ten segments of 10% each with a 1px gap between them, the same 64px in all; the fill runs through them (user, 2026-11-17).

@@ -275,7 +275,7 @@ export default class Board extends View {
 
       // agent/adapters/claude/facts.js (in this mod's folder) writes the sessions file.
       try {
-        const { pct, tokens, model, effort, window, shells, shellList, monitorList, launched, git, worktree, lastPrompt, awaiting } = JSON.parse(await readTextFile(`${home()}/.config/veroboard/state/sessions/${address}.json`));
+        const { pct, tokens, model, effort, window, compactAt, shells, shellList, monitorList, launched, git, worktree, lastPrompt, awaiting } = JSON.parse(await readTextFile(`${home()}/.config/veroboard/state/sessions/${address}.json`));
         if (Number.isFinite(pct) && Number.isFinite(tokens) && typeof model === "string") {
           let parsedGit = null;
           try {
@@ -288,6 +288,7 @@ export default class Board extends View {
           } catch {}
 
           sessions[address] = { pct, tokens, model, effort: typeof effort === "string" ? effort : "", window: Number.isFinite(window) ? window : null,
+            compactAt: Number.isFinite(compactAt) && compactAt < window ? compactAt : null,
             shells: Number.isFinite(shells) && shells > 0 ? shells : 0, git: parsedGit, worktree: typeof worktree === "string" ? worktree : "",
             shellList: Array.isArray(shellList) ? shellList.filter(x => x && typeof x === "object").slice(0, 8) : [],
             monitorList: Array.isArray(monitorList) ? monitorList.filter(x => x && typeof x === "object").slice(0, 8) : [],
@@ -354,7 +355,7 @@ export default class Board extends View {
       folder: pane?.cwd ? shortPath(pane.cwd) : null,
       branch: pane?.branch ? { name: pane.branch, worktree: Boolean(session?.worktree), state: session?.git?.state || null } : null,
       model: session?.model ?? null, programName: a.program?.name ?? "",
-      effort: session?.effort || null, window: session ? session.window : null,
+      effort: session?.effort || null, window: session ? session.window : null, compactAt: session?.compactAt ?? null,
       // Its space, hidden when the board shows one space only.
       space: shared("veroboard.scope") !== "space" && a.space_name ? a.space_name : null,
       context: session ? { pct: session.pct } : null,
@@ -403,7 +404,7 @@ export default class Board extends View {
     const why = this.blockReason(a);
     return [
       a.tab_name, a.address, a.program?.name, a.space_name, pane?.cwd, pane?.branch, s?.worktree,
-      s?.model, s?.effort, Number.isFinite(s?.window) ? compactTokens(s.window) : null, lane,
+      s?.model, s?.effort, Number.isFinite(s?.window) ? compactTokens(s.window) : null, Number.isFinite(s?.compactAt) ? compactTokens(s.compactAt) : null, lane,
       why?.label, s?.awaiting?.to, this.parentOf(a.address),
       ...tasks.flatMap(x => [x.type, x.label, x.description, x.name]),
       ...(s?.shellList ?? []).flatMap(x => [x.description, x.command]),

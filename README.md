@@ -119,9 +119,9 @@ The badges, in their default order. The name always starts line 1.
 | Branch | `branch` | Line 2, right | Its git branch. Blue with a layers icon in a worktree. A merge or rebase in progress shows next to it. |
 | Model | `model` | Line 3, left, 1st | The model, in a color of its own. |
 | Effort | `effort` | Line 3, left, 2nd | The reasoning effort. |
-| Context window | `window` | Line 3, left, 3rd | The context window's size (200k, 1M). |
+| Context window | `window` | Line 3, left, 3rd | The context window's size (200K, 1M). When Claude Code auto-compacts sooner, it shows where first: `400K/1M`. |
 | Space | `space` | Line 3, right, 1st | Its Herdr space. Not shown while the board shows one space. |
-| Context bar | `context` | Line 3, right, 2nd | How full its context is. The colors follow the context bar's color ramp, below. |
+| Context bar | `context` | Line 3, right, 2nd | How full its context is, up to where it auto-compacts. The colors follow the context bar's color ramp, below. |
 
 **Look**
 
@@ -139,6 +139,8 @@ The badges, in their default order. The name always starts line 1.
 | Setting | Key | Default | Choices | What it does |
 |---|---|---|---|---|
 | Color ramp | `contextRamp` | 50%, 85% | Two marks, 0–100% | Plain below the first mark, peach to red between them, fully red at the second. |
+
+Claude Code 2.1.334 and later auto-compacts near 400K on 1M models (change it with `/autocompact`), and since 2.1.336 its percent counts toward that point. The bar shows that percent, so a full bar means the agent is about to compact, not that its 1M window is full. Claude Code doesn't report the compaction point, so the board works it out from the tokens and the percent once the agent passes 5%.
 
 **Background work**
 

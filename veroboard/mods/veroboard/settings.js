@@ -513,7 +513,7 @@ export class SettingsPanel {
       laneTime: { text: "12m", color: t.working },
       why: { icon: "mods/veroboard/icons/clock.svg", label: "You 4m", color: t.blocked },
       launched: 3, openedBy: "t22", openedByName: "release-plan", folder: "myapp", branch: { name: "feature/login-fix", worktree: true, state: null },
-      model: "Opus 5.5", programName: "Claude", effort: "high", window: 1000000, space: "Work", context: { pct: 62 },
+      model: "Opus 5.5", programName: "Claude", effort: "high", window: 1000000, compactAt: 400000, space: "Work", context: { pct: 62 },
       rows: [
         { kind: "task", type: "Explore", text: "Find where the session cookie is set", startTime: now - 4 * 60000 },
         { kind: "shell", text: "npm run dev", startTime: now - 31 * 60000, waits: false },

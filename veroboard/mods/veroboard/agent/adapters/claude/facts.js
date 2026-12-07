@@ -56,20 +56,34 @@ const usedTokens = typeof (data.context_window || {}).used_percentage === 'numbe
 // ---------- context ----------
 const cw = data.context_window || {};
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
-let pct, ctxTokens;
+// The tokens in context now: current_usage's parts, else total_input_tokens.
+const cu = cw.current_usage;
+const liveTokens = cu && typeof cu === 'object'
+  ? (cu.input_tokens || 0) + (cu.cache_creation_input_tokens || 0) + (cu.cache_read_input_tokens || 0)
+  : num(cu) ?? num(cw.total_input_tokens);
+// Where it auto-compacts: since Claude Code 2.1.336, used_percentage counts toward the auto-compact window
+// (near 400k on 1M models from 2.1.334, set with /autocompact), not context_window_size (the model's full
+// window). Claude Code doesn't report that point, so it is worked out from tokens ÷ percent and snapped to a
+// known size. Below 5% rounding makes it unreliable, and context_window_size stands in.
+function compactWindow(tokens, pctRaw, size) {
+  if (!(tokens > 0) || !(pctRaw >= 5)) return size;
+  const est = (tokens * 100) / pctRaw;
+  const near = [200000, 400000, 1000000, size].filter(Boolean)
+    .reduce((a, b) => (Math.abs(Math.log(est / b)) < Math.abs(Math.log(est / a)) ? b : a));
+  return Math.abs(est / near - 1) < 0.15 ? near : Math.round(est / 1000) * 1000;
+}
+// pct: how close it is to compacting; ctxCompact: where it compacts; ctxWindow: the model's full window.
+let pct, ctxTokens, ctxWindow, ctxCompact;
 if (typeof cw.used_percentage === 'number') {
   pct = Math.min(100, Math.max(0, Math.round(cw.used_percentage)));
-  // derive token count numerically (current_usage can be an object); prefer
-  // size * pct so it always matches the displayed percentage
-  const size = num(cw.context_window_size);
-  ctxTokens =
-    size != null ? Math.round((size * cw.used_percentage) / 100)
-    : num(cw.total_input_tokens) != null ? cw.total_input_tokens
-    : usedTokens || 0;
+  ctxWindow = num(cw.context_window_size);
+  ctxCompact = compactWindow(liveTokens, cw.used_percentage, ctxWindow);
+  ctxTokens = liveTokens ?? (ctxCompact != null ? Math.round((ctxCompact * cw.used_percentage) / 100) : usedTokens || 0);
 } else {
   const limit = /\[1m\]|1m/i.test(modelId) || data.exceeds_200k_tokens ? 1000000 : 200000;
   pct = limit ? Math.min(100, Math.round((usedTokens / limit) * 100)) : 0;
   ctxTokens = usedTokens;
+  ctxWindow = limit;
 }
 
 // ---------- the board's session facts ----------
@@ -327,9 +341,9 @@ function awaitingReply(path) {
 }
 if (validId(herdrId)) {
   try {
-    // window: the context window's size in tokens (Claude Code's, else the 1M/200k guess above)
-    const window = num(cw.context_window_size)
-      ?? (/\[1m\]|1m/i.test(modelId) || data.exceeds_200k_tokens ? 1000000 : 200000);
+    // window: the model's full context window; compactAt: where it auto-compacts, when that is sooner (above)
+    const window = ctxWindow ?? (/\[1m\]|1m/i.test(modelId) || data.exceeds_200k_tokens ? 1000000 : 200000);
+    const compactAt = ctxCompact != null && ctxCompact < window ? ctxCompact : undefined;
     // gitFacts: the git segment's counts (as one string, so the change check stays a plain compare);
     // worktree: the linked worktree's name (Claude Code's, else git's), '' in a main checkout.
     const worktree = (data.workspace && data.workspace.git_worktree) || (git && git.linked) || '';
@@ -337,7 +351,7 @@ if (validId(herdrId)) {
     const shellList = background.filter((b) => b.kind === 'shell').map(({ kind, ...b }) => b);
     const monitorList = background.filter((b) => b.kind === 'monitor').map(({ kind, ...b }) => b);
     const launched = listLaunched(transcriptPath);
-    const facts = { pct, tokens: ctxTokens, window, model: modelName, effort, shells: shellList.length, shellList, monitorList, launched, git: gitFacts(git), worktree, lastPrompt: lastPrompt(transcriptPath), awaiting: awaitingReply(transcriptPath), rulesErrors: rules.errors.length ? rules.errors : undefined };
+    const facts = { pct, tokens: ctxTokens, window, compactAt, model: modelName, effort, shells: shellList.length, shellList, monitorList, launched, git: gitFacts(git), worktree, lastPrompt: lastPrompt(transcriptPath), awaiting: awaitingReply(transcriptPath), rulesErrors: rules.errors.length ? rules.errors : undefined };
     writeSession(herdrId, facts);
   } catch (_) {}
 }
