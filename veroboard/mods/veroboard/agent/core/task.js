@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const usage = `Usage:
-  task.js add --title <text> [--id <id>] [--short <label>] [--notes <md> | --notes-file <path> | --notes -]
+  task.js add --title <text> --notes <md> | --notes-file <path> | --notes - [--id <id>] [--short <label>]
               [--for you] [--status todo|doing|waiting] [--line <text>] [--terminal <t>]
   task.js status <id> todo|doing|waiting|done|dropped [--line <text>]
   task.js reply <id> --text <md> | --text-file <path> | --text -
@@ -20,7 +20,8 @@ Terminal defaults to $HC_TERMINAL_ID. Ids are global: lowercase letters, digits 
 --for you makes it the person's task (something you need them to do); otherwise it is yours.
 --line is one short line on where it stands ("CI running", "waiting on review from Sam"); it shows beside the task.
 --short is its label, at most 18 characters; defaults to the title's ticket or PR, else the id.
-Re-run add with the same --id to change the title, notes or label. Notes and replies are markdown.
+Every task needs --notes (markdown): what it is, why (who asked, where it came from), what done looks like, and links
+(ticket, PR, thread). Re-run add with the same --id to change the title, notes or label; the notes are kept if you leave them out.
 When the person asks about a task (a message starting \`About task\`), answer with \`reply\`, not in chat.
 
 The dialog's commands (the person's side):
@@ -144,6 +145,9 @@ function main() {
     if (opts.quiet && !(byYou && terminal)) fail("--quiet is for a task the person gives an agent (--by you --terminal <t>)");
     const notes = text("notes", 64 * 1024), ln = line();
     const previous = opts.id !== undefined && fs.existsSync(fileOf(opts.id)) ? read(opts.id) : null;
+    // Every task an agent files says what it's about, not just its title (user, 2026-12-08). An update keeps the notes
+    // it has; the person's own tasks may go without.
+    if (!byYou && !(notes ?? previous?.notes ?? "").trim()) fail("--notes is required: what this is, why, and what done looks like (links welcome)");
     if (previous && !byYou && !mine(previous, terminal)) fail(`Task id ${opts.id} belongs to another agent; pick another id`);
     let taskId = opts.id;
     if (!taskId) {

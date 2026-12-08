@@ -12,7 +12,7 @@ const show = id => JSON.parse(ok(["show", id]));
 const t1 = { HC_TERMINAL_ID: "t1" }, t2 = { HC_TERMINAL_ID: "t2" };
 try {
   // An agent's task: its id, label, status and line; a status change goes in the thread.
-  assert.equal(ok(["add", "--id", "pr-1234", "--title", "Review PR #1234", "--status", "doing", "--line", "reading the diff"], t1), "added pr-1234");
+  assert.equal(ok(["add", "--id", "pr-1234", "--notes", "Context.", "--title", "Review PR #1234", "--status", "doing", "--line", "reading the diff"], t1), "added pr-1234");
   let d = show("pr-1234");
   assert.deepEqual([d.owner, d.by, d.status, d.short, d.line, d.agent.terminal, d.seen], ["agent", "agent", "doing", "#1234", "reading the diff", "t1", true]);
   ok(["status", "pr-1234", "waiting", "--line", "CI running"], t1);
@@ -26,13 +26,18 @@ try {
   ok(["add", "--id", "pr-1234", "--title", "Review PR #1234 (again)", "--notes", "Look at auth"], t1);
   d = show("pr-1234");
   assert.deepEqual([d.title, d.notes, d.status, d.thread.length], ["Review PR #1234 (again)", "Look at auth", "waiting", 1]);
+  // An agent's task needs notes; an update without them keeps the ones it has; the person's own may go without.
+  assert.match(run(["add", "--id", "no-notes", "--title", "No context"], t1).err, /--notes is required/);
+  assert.match(run(["add", "--id", "no-notes", "--title", "No context", "--notes", "  "], t1).err, /--notes is required/);
+  ok(["add", "--id", "pr-1234", "--title", "Review PR #1234 (again)"], t1);
+  assert.equal(show("pr-1234").notes, "Look at auth");
   // Ids made from a ticket, else the title's first five words, never taken twice.
-  assert.equal(ok(["add", "--title", "KOV-12 tests"], t1), "added kov-12");
-  assert.equal(ok(["add", "--title", "Request a reviewer on PR #1234", "--for", "you"], t1), "added request-a-reviewer-on-pr (for the person)");
-  assert.equal(ok(["add", "--title", "Request a reviewer on PR #99", "--for", "you"], t1), "added request-a-reviewer-on-pr-2 (for the person)");
+  assert.equal(ok(["add", "--notes", "Context.", "--title", "KOV-12 tests"], t1), "added kov-12");
+  assert.equal(ok(["add", "--notes", "Context.", "--title", "Request a reviewer on PR #1234", "--for", "you"], t1), "added request-a-reviewer-on-pr (for the person)");
+  assert.equal(ok(["add", "--notes", "Context.", "--title", "Request a reviewer on PR #99", "--for", "you"], t1), "added request-a-reviewer-on-pr-2 (for the person)");
   assert.equal(show("request-a-reviewer-on-pr").owner, "you");
   // Without a ticket or PR, the label is the title's first words that fit in 18 characters.
-  assert.equal(ok(["add", "--title", "make it title based"], t1), "added make-it-title-based");
+  assert.equal(ok(["add", "--notes", "Context.", "--title", "make it title based"], t1), "added make-it-title-based");
   assert.equal(show("make-it-title-based").short, "make it title");
   // The agent's list: its own open tasks, then the person's.
   const list = ok(["list"], t1);
@@ -49,7 +54,7 @@ try {
   assert.deepEqual(show("pr-1234").thread.slice(-2).map(x => `${x.from}:${x.kind}`), ["you:ask", "agent:reply"]);
   // Done by you: archived at once. Done by the agent: closed, but it waits in Open for you to archive it.
   assert.ok(Number.isFinite(show("request-a-reviewer-on-pr").archived));
-  ok(["add", "--id", "agent-done", "--title", "Finished by the agent"], t1);
+  ok(["add", "--id", "agent-done", "--notes", "Context.", "--title", "Finished by the agent"], t1);
   ok(["status", "agent-done", "done"], t1);
   assert.equal(show("agent-done").archived, undefined);
   assert.match(run(["archive", "kov-12"]).err, /still open/);
@@ -87,7 +92,7 @@ try {
   assert.match(ctx, /# Tasks \(Veroboard\)/);
   assert.ok(!ctx.includes("{{task}}"), "every placeholder is filled");
   assert.match(ctx, /## Your open tasks[\s\S]*- pr-1234 \[waiting\]: Review PR #1234 \(again\) — CI running/);
-  ok(["add", "--id", "after-start", "--title", "Started after the hook"], t1);
+  ok(["add", "--id", "after-start", "--notes", "Context.", "--title", "Started after the hook"], t1);
   assert.equal(show("after-start").agent.session, "s1", "tasks remember the session");
   ctx = start({ HC_TERMINAL_ID: "t9" }, "s1");
   assert.equal(show("after-start").agent.terminal, "t9", "a resumed session in a new terminal takes its tasks");
