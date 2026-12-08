@@ -372,11 +372,9 @@ export default class Decisions extends View {
   // the top bar opens it.
   openTask(id) {
     setShared("veroboard.taskFocus", id);
-    let vp = null;
-    try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
     closeOverlay(props()?.overlay);
     openOverlay({ mod: "veroboard-tasks", kind: "dialog",
-      width: vp ? Math.round(vp.width * 0.75) : 980, height: vp ? Math.round(vp.height * 0.75) : 760 });
+      width: 0.75, height: 0.75 });
   }
 
   tabMax() { return Math.max(0, this.tabsInnerW - this.tabsOuterW); }

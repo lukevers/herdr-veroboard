@@ -10,8 +10,8 @@ const path = require("node:path");
 
 const usage = `Usage:
   task.js add --title <text> --notes <md> | --notes-file <path> | --notes - [--id <id>] [--short <label>]
-              [--for you] [--status todo|doing|waiting] [--line <text>] [--terminal <t>]
-  task.js status <id> todo|doing|waiting|done|dropped [--line <text>]
+              [--for you] [--status todo|doing|waiting] [--line <text>] [--suggest <ask>]... [--terminal <t>]
+  task.js status <id> todo|doing|waiting|done|dropped [--line <text>] [--suggest <ask>]...
   task.js reply <id> --text <md> | --text-file <path> | --text -
   task.js show <id>
   task.js list [--all] [--closed] [--json] [--terminal <t>]
@@ -20,6 +20,9 @@ Terminal defaults to $HC_TERMINAL_ID. Ids are global: lowercase letters, digits 
 --for you makes it the person's task (something you need them to do); otherwise it is yours.
 --line is one short line on where it stands ("CI running", "waiting on review from Sam"); it shows beside the task.
 --short is its label, at most 18 characters; defaults to the title's ticket or PR, else the id.
+--suggest (up to 3, each at most 40 characters) puts asks the person may want to send about this task beside their Ask
+button ("Show me the diff", "Pause this"); a click sends it as their question. Given again, they replace the old ones;
+--suggest "" clears them. Never use them for a choice (which option, go or no go): that's a decision (decide.js --task).
 Every task needs --notes (markdown): what it is, why (who asked, where it came from), what done looks like, and links
 (ticket, PR, thread). Re-run add with the same --id to change the title, notes or label; the notes are kept if you leave them out.
 When the person asks about a task (a message starting \`About task\`), answer with \`reply\`, not in chat.
@@ -62,6 +65,7 @@ const valid = d => d && d.v === 1 && typeof d.id === "string" && /^[a-z0-9][a-z0
     && (d.agent.session === undefined || typeof d.agent.session === "string")))
   && Number.isFinite(d.at) && Number.isFinite(d.updated) && (d.closed === undefined || Number.isFinite(d.closed))
   && (d.archived === undefined || Number.isFinite(d.archived))
+  && (d.suggest === undefined || (Array.isArray(d.suggest) && d.suggest.every(x => typeof x === "string")))
   && Array.isArray(d.thread) && d.thread.every(x => x && ["you", "agent"].includes(x.from) && KINDS.includes(x.kind)
     && typeof x.text === "string" && Number.isFinite(x.at) && (x.status === undefined || STATUSES.includes(x.status)));
 
@@ -73,8 +77,8 @@ function main() {
   if (!command || command === "--help" || command === "help") { console.log(usage); return; }
 
   const allowed = {
-    add: ["id", "title", "short", "notes", "notes-file", "for", "status", "line", "terminal", "by", "quiet"],
-    status: ["line", "by", "note", "terminal", "told"], reply: ["text", "text-file", "terminal"], ask: ["text", "text-file"],
+    add: ["id", "title", "short", "notes", "notes-file", "for", "status", "line", "terminal", "by", "quiet", "suggest"],
+    status: ["line", "by", "note", "terminal", "told", "suggest"], reply: ["text", "text-file", "terminal"], ask: ["text", "text-file"],
     assign: ["to", "quiet"], archive: ["undo"], show: [], remove: [], list: ["all", "closed", "json", "terminal"],
     inbox: ["terminal"], context: ["terminal"], adopt: ["session", "terminal"],
   }[command];
@@ -85,6 +89,8 @@ function main() {
     if (!arg.startsWith("--")) { positional.push(arg); continue; }
     const key = arg.slice(2);
     if (!allowed.includes(key)) fail(`Unknown option: ${arg} (task.js --help)`);
+    // --suggest repeats: each is one ask.
+    if (key === "suggest") { if (i + 1 >= args.length) fail(`Missing value for ${arg}`); (opts.suggest ??= []).push(args[++i]); continue; }
     if (Object.hasOwn(opts, key)) fail(`Repeated option: ${arg}`);
     if (["all", "closed", "json", "quiet", "undo", "told"].includes(key)) { opts[key] = true; continue; }
     // A value is the next argument whatever it starts with: a note or question may begin with "--" (the dialog passes
@@ -125,6 +131,17 @@ function main() {
     if (v !== undefined && Buffer.byteLength(v, "utf8") > max) fail(`--${key} exceeds ${max / 1024} KiB`);
     return v;
   };
+  // Asks the agent suggests for the person's bar (user, 2026-12-08: "give the agents the ability to be more dynamic with
+  // the button names"). undefined: keep the ones there; [] clears.
+  const suggest = () => {
+    if (opts.suggest === undefined) return undefined;
+    if (byYou) fail("--suggest is the agent's: asks it offers the person");
+    const list = opts.suggest.map(x => x.trim()).filter(Boolean);
+    if (list.length > 3) fail("--suggest: at most 3");
+    if (list.some(x => x.length > 40 || /[\r\n\u2028\u2029]/.test(x))) fail("--suggest: one line each, at most 40 characters");
+    return list;
+  };
+  const withSuggest = (d, list) => { if (list === undefined) return d; const { suggest: _old, ...rest } = d; return list.length ? { ...rest, suggest: list } : rest; };
   const line = () => {
     if (opts.line === undefined) return undefined;
     if (opts.line.length > 160 || /[\r\n\u2028\u2029]/.test(opts.line)) fail("--line must be one line, at most 160 characters");
@@ -143,7 +160,7 @@ function main() {
     if (opts.id !== undefined && (!/^[a-z0-9][a-z0-9-]*$/.test(opts.id) || opts.id.length > 48)) fail("--id: lowercase letters, digits and dashes, at most 48");
     if (opts.status !== undefined && !OPEN.includes(opts.status)) fail("--status for a new task: todo, doing or waiting");
     if (opts.quiet && !(byYou && terminal)) fail("--quiet is for a task the person gives an agent (--by you --terminal <t>)");
-    const notes = text("notes", 64 * 1024), ln = line();
+    const notes = text("notes", 64 * 1024), ln = line(), asks = suggest();
     const previous = opts.id !== undefined && fs.existsSync(fileOf(opts.id)) ? read(opts.id) : null;
     // Every task an agent files says what it's about, not just its title (user, 2026-12-08). An update keeps the notes
     // it has; the person's own tasks may go without.
@@ -171,12 +188,12 @@ function main() {
       d.status = opts.status; delete d.closed; delete d.archived;
       d.thread = [...d.thread, { from: byYou ? "you" : "agent", kind: "status", status: opts.status, text: ln ?? "", at: now }];
     }
-    write(d);
+    write(withSuggest(d, asks));
     console.log(`${previous ? "updated" : "added"} ${d.id}${d.owner === "you" ? " (for the person)" : ""}`);
   } else if (command === "status") {
     const status = positional[1];
     if (!STATUSES.includes(status)) fail(`Status is one of: ${STATUSES.join(", ")}`);
-    const d = read(id), ln = line();
+    const d = read(id), ln = line(), asks = suggest();
     if (!byYou && !mine(d, terminal)) fail(`Task ${id} belongs to ${d.agent ? `agent ${d.agent.terminal}` : "the person"}`);
     if (opts.note !== undefined && Buffer.byteLength(opts.note, "utf8") > 16 * 1024) fail("--note exceeds 16 KiB");
     const closing = !OPEN.includes(status);
@@ -186,9 +203,9 @@ function main() {
     // --told: the dialog messaged the agent about it in the same act (Doing: "start it"), so a quiet task it hadn't
     // picked up yet is now seen, and its inbox won't hand it over again (user, 2026-12-08).
     if (opts.told && !byYou) fail("--told is for --by you");
-    write({ ...rest, status, ...(ln !== undefined ? { line: ln } : {}), ...(opts.told ? { seen: true } : {}), updated: now,
+    write(withSuggest({ ...rest, status, ...(ln !== undefined ? { line: ln } : {}), ...(opts.told ? { seen: true } : {}), updated: now,
       ...(closing ? { closed: _was && !OPEN.includes(d.status) ? _was : now, ...(byYou ? { archived: now } : {}) } : {}),
-      thread: [...d.thread, { from: byYou ? "you" : "agent", kind: "status", status, text: opts.note ?? ln ?? "", at: now }] });
+      thread: [...d.thread, { from: byYou ? "you" : "agent", kind: "status", status, text: opts.note ?? ln ?? "", at: now }] }, asks));
     console.log(`${id}: ${status}`);
   } else if (command === "reply" || command === "ask") {
     const body = text("text");

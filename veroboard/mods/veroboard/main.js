@@ -991,17 +991,13 @@ export default class Board extends View {
       // The decision queue (mods/veroboard-decisions): a dialog like the settings, centered, 75% of the window each way,
       // measured when it opens (user, 2026-11-20: more room for the chat). Not drawn yet: its mod.json's 852×760.
       decisions: decisionsButton(t, Number(shared("veroboard.decisionCount")) || 0).on_click(() => {
-        let vp = null;
-        try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
         openOverlay({ mod: "veroboard-decisions", kind: "dialog",
-          width: vp ? Math.round(vp.width * 0.75) : 852, height: vp ? Math.round(vp.height * 0.75) : 760 });
+          width: 0.75, height: 0.75 });
       }),
       // The Tasklist (mods/veroboard-tasks; user, 2026-12-08): opened like Decisions, 75% of the window each way.
       tasks: tasksButton(t, Number(shared("veroboard.taskCount")) || 0).on_click(() => {
-        let vp = null;
-        try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
         openOverlay({ mod: "veroboard-tasks", kind: "dialog",
-          width: vp ? Math.round(vp.width * 0.75) : 980, height: vp ? Math.round(vp.height * 0.75) : 760 });
+          width: 0.75, height: 0.75 });
       }),
       // The notification list (mods/veroboard-toast, opened as a popup at the pointer). It follows the board's space
       // (user, 2026-11-18): with one space selected, the bell counts and the list shows that space's notifications

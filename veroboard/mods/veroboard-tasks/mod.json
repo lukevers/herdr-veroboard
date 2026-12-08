@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Tasklist", "overlay": { "kind": "dialog", "width": 980, "height": 760 } }
+{ "place": "none", "title": "Tasklist", "overlay": { "kind": "dialog", "width": 0.75, "height": 0.75 } }

@@ -77,6 +77,17 @@ try {
   assert.doesNotMatch(inbox.additionalContext, /loud/);
   assert.equal(hook("tasks-inbox.js", t2), "", "only once");
   assert.equal(hook("tasks-inbox.js", {}), "", "outside Herdr it prints nothing");
+  // Suggested asks (user, 2026-12-08): up to 3, the agent's, replaced when given again, cleared by "".
+  ok(["add", "--id", "sugg", "--title", "Review PR #9", "--notes", "Why", "--suggest", "Show me the diff", "--suggest", "Pause this"], t1);
+  assert.deepEqual(show("sugg").suggest, ["Show me the diff", "Pause this"]);
+  ok(["status", "sugg", "doing", "--suggest", "Skip the nits"], t1);
+  assert.deepEqual(show("sugg").suggest, ["Skip the nits"]);
+  ok(["status", "sugg", "waiting", "--line", "CI"], t1);
+  assert.deepEqual(show("sugg").suggest, ["Skip the nits"], "kept when not given");
+  ok(["status", "sugg", "doing", "--suggest", ""], t1);
+  assert.equal(show("sugg").suggest, undefined);
+  assert.notEqual(run(["status", "sugg", "doing", "--suggest", "a", "--suggest", "b", "--suggest", "c", "--suggest", "d"], t1).code, 0, "at most 3");
+  assert.notEqual(run(["status", "sugg", "doing", "--by", "you", "--suggest", "a"]).code, 0, "the agent's, not the person's");
   // Doing from the dialog tells the agent to start it (--told): a quiet task it hadn't seen is seen, and never repeated.
   ok(["add", "--by", "you", "--terminal", "t2", "--quiet", "--id", "start-me", "--title", "Start me", "--notes", "Go"]);
   assert.equal(show("start-me").seen, false);

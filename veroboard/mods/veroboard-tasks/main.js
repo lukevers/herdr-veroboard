@@ -430,12 +430,27 @@ export default class Tasklist extends View {
     }, cx);
   }
 
-  // One click for a status report (user, 2026-12-08); recorded as your question so the chat shows you're waiting.
-  whereAreWe(d, cx) {
+  // One-click asks (user, 2026-12-08): the default (Where are we? on the agent's task, Why? on one it filed for you) and
+  // the ones the agent suggests (task.js --suggest). Recorded as your question so the chat shows you're waiting; what you
+  // typed rides along as a note, then clears.
+  quickAsks(d) {
+    const own = d.owner === "agent";
+    const base = own ? { label: "Where are we?", ask: "Where are we on this?", tail: " Reply on the task with a short status, and set its status if it changed.",
+      tip: name => `Ask ${name} for a short status on this task.` }
+      : { label: "Why?", ask: "Why do you need this, and what exactly should I do?", tail: " Reply on the task.",
+        tip: name => `Ask ${name} why it needs this from you, and exactly what to do.` };
+    return [base, ...(d.suggest ?? []).map(label => ({ label, ask: label, tail: " Reply on the task.",
+      tip: name => `Send “${label}” to ${name} (it suggested this ask), with anything you typed above as a note.`, suggested: true }))];
+  }
+
+  quickAsk(d, q, cx) {
     if (!d.agent || !live(d.agent.terminal)) return;
+    const s = this.drafts.get(d.id), note = joined(s?.input.value().trim() ?? "");
+    const text = note ? `${q.ask}\n\n${note}` : q.ask;
     this.perform(async () => {
-      await this.send(d.agent.terminal, `About task "${d.title}" (id: ${d.id}): Where are we on this? Reply on the task with a short status, and set its status if it changed.`);
-      await this.command(["ask", d.id, "--text", "Where are we on this?"]);
+      await this.send(d.agent.terminal, `About task "${d.title}" (id: ${d.id}): ${q.ask}${note ? ` Note: ${note}` : ""}${q.tail}`);
+      await this.command(["ask", d.id, "--text", text]);
+      if (note) s.input.set_value("");
     }, cx);
   }
 
@@ -495,12 +510,10 @@ export default class Tasklist extends View {
   // it picks up shared "veroboard.decisionFocus" when it opens, sized as the menu's openDecision() opens it.
   openInDecisions(key) {
     setShared("veroboard.decisionFocus", key);
-    let vp = null;
-    try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
     const overlay = props()?.overlay;
     if (overlay) closeOverlay(overlay);
     openOverlay({ mod: "veroboard-decisions", kind: "dialog",
-      width: vp ? Math.round(vp.width * 0.75) : 852, height: vp ? Math.round(vp.height * 0.75) : 760 });
+      width: 0.75, height: 0.75 });
   }
 
   remove(d, cx) { this.perform(async () => { await this.command(["remove", d.id]); }, cx); }
@@ -854,8 +867,11 @@ export default class Tasklist extends View {
         .when(decision ? dgone : gone, el => el.child(div().text_size(11.5).text_color(t.muted).child("agent gone")))
         .child(div().flex_1())
         .when(Boolean(this.busy), el => el.child(div().text_size(11.5).text_color(t.muted).child("Sending…")))
-        .when(Boolean(d.agent), el => el.child(button(`where-${key}`, "Where are we?", t, cx => this.whereAreWe(d, cx), this.busy || gone || !open, false,
-          gone ? `${name} has exited.` : `Ask ${name} for a short status on this task.`)))
+        // The one-click asks: the default first, then the agent's suggestions (task.js --suggest); not beside an open
+        // decision's options, where the bar is about answering it.
+        .when(Boolean(d.agent), el => el.children(this.quickAsks(d).filter(q => !decision || !q.suggested).map((q, i) =>
+          button(`quick-${key}-${i}`, q.label, t, cx => this.quickAsk(d, q, cx), this.busy || gone || !open, false,
+            gone ? `${name} has exited.` : q.tip(name)))))
         .when(Boolean(decision), el => el.child(button(`ask-${key}`, "Ask", t, cx => this.decisionAct(d, decision, "ask", null, cx),
           this.busy || dgone || !s.input.value().trim(), false,
           dgone ? `${dname} has exited.` : `Send what you typed to ${dname} as a question about the decision, without deciding. It stays open. (⌘Enter)`)))

@@ -325,7 +325,8 @@ in the top bar, instead of scrolling the chat. Right-click a card to open one of
   and click **Archive** (or **Archive N done** for all of them). One you mark done yourself goes straight to the
   archive. Archived tasks are kept 30 days.
 - **Talk about one task.** **Ask** (⌘Enter) sends the agent a question about that task; **Where are we?** asks for its
-  status in one click. The agent answers on the task, not in chat.
+  status in one click (on a task it filed for you, **Why?** asks why it needs it and what exactly to do). The agent can
+  add up to 3 asks of its own as buttons, like "Show me the diff". It answers on the task, not in chat.
 - **Change it.** Todo, Doing, Waiting, Done or Drop. Moving an agent's task from Todo to Doing tells it to start. When
   you finish a task the agent filed for you, or drop or finish one of its own, the agent is told too. **Hand to…** gives a task to another agent, or to you.
 - **+ Task** adds one for yourself or for an agent (the + next to a group's name picks that agent): **Send now**

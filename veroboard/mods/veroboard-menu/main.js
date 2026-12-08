@@ -39,19 +39,15 @@ function items(p) {
 // The Tasklist picks up shared "veroboard.taskFocus" (a task id) when it opens, sized as the top bar's ✓ opens it.
 function openTask(id) {
   setShared("veroboard.taskFocus", id);
-  let vp = null;
-  try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
   openOverlay({ mod: "veroboard-tasks", kind: "dialog",
-    width: vp ? Math.round(vp.width * 0.75) : 980, height: vp ? Math.round(vp.height * 0.75) : 760 });
+    width: 0.75, height: 0.75 });
 }
-// The dialog picks up shared "veroboard.decisionFocus" when it opens. Sized like the top bar's ? opens it: 75% of the
-// window each way, or its mod.json's 852×760 before the window has drawn.
+// The dialog picks up shared "veroboard.decisionFocus" when it opens. 75% of the window each way, as every way of
+// opening it (mod.json says the same, for a notification's mod.open; user, 2026-12-08: "we should only have the big one").
 function openDecision(key) {
   setShared("veroboard.decisionFocus", key);
-  let vp = null;
-  try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
   openOverlay({ mod: "veroboard-decisions", kind: "dialog",
-    width: vp ? Math.round(vp.width * 0.75) : 852, height: vp ? Math.round(vp.height * 0.75) : 760 });
+    width: 0.75, height: 0.75 });
 }
 
 export default class BoardMenu extends View {
