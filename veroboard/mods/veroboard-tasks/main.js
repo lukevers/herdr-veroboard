@@ -394,6 +394,9 @@ export default class Tasklist extends View {
   // What the agent hears when you change a status (user, 2026-12-08): only that you finished or dropped its task, or did
   // the one it filed for you. Other moves are yours to make quietly.
   statusMessage(d, status, note) {
+    // A task given quietly that the agent hasn't picked up yet: it never heard of it, so there's nothing to tell it
+    // (user, 2026-12-08: dropping one sent "stop work on it" for work it never had).
+    if (d.seen === false) return null;
     const tail = note ? ` Note: ${note}` : "";
     if (d.owner === "agent" && status === "done") return `Task "${d.title}" (id: ${d.id}) was marked done by the person.${tail}`;
     if (d.owner === "agent" && status === "dropped") return `Task "${d.title}" (id: ${d.id}) was dropped by the person: stop work on it.${tail}`;
