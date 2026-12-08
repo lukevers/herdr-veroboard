@@ -77,6 +77,13 @@ try {
   assert.doesNotMatch(inbox.additionalContext, /loud/);
   assert.equal(hook("tasks-inbox.js", t2), "", "only once");
   assert.equal(hook("tasks-inbox.js", {}), "", "outside Herdr it prints nothing");
+  // Doing from the dialog tells the agent to start it (--told): a quiet task it hadn't seen is seen, and never repeated.
+  ok(["add", "--by", "you", "--terminal", "t2", "--quiet", "--id", "start-me", "--title", "Start me", "--notes", "Go"]);
+  assert.equal(show("start-me").seen, false);
+  ok(["status", "start-me", "doing", "--by", "you", "--told"]);
+  assert.equal(show("start-me").seen, true);
+  assert.equal(hook("tasks-inbox.js", t2), "", "told already: the inbox has nothing");
+  assert.notEqual(run(["status", "start-me", "doing", "--told"], t2).code, 0, "--told is the person's");
   // The person's own task has no agent.
   assert.equal(ok(["add", "--by", "you", "--title", "Buy milk"]), "added buy-milk (for the person)");
   assert.equal(show("buy-milk").agent, null);

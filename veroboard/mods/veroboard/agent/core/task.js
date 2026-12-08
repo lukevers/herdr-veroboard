@@ -26,7 +26,7 @@ When the person asks about a task (a message starting \`About task\`), answer wi
 
 The dialog's commands (the person's side):
   task.js add ... --by you [--terminal <t> [--quiet]]     a task for an agent (sent, or quiet until its next prompt), or yours alone
-  task.js status <id> <status> --by you [--note <text>]
+  task.js status <id> <status> --by you [--note <text>] [--told]
   task.js ask <id> --text <text>                          the person's question (the dialog sends the message)
   task.js assign <id> --to <terminal>|you [--quiet]       hand it to another agent, or take it
   task.js archive <id> [--undo]                           move a done or dropped task out of Open (or back)
@@ -74,7 +74,7 @@ function main() {
 
   const allowed = {
     add: ["id", "title", "short", "notes", "notes-file", "for", "status", "line", "terminal", "by", "quiet"],
-    status: ["line", "by", "note", "terminal"], reply: ["text", "text-file", "terminal"], ask: ["text", "text-file"],
+    status: ["line", "by", "note", "terminal", "told"], reply: ["text", "text-file", "terminal"], ask: ["text", "text-file"],
     assign: ["to", "quiet"], archive: ["undo"], show: [], remove: [], list: ["all", "closed", "json", "terminal"],
     inbox: ["terminal"], context: ["terminal"], adopt: ["session", "terminal"],
   }[command];
@@ -86,7 +86,7 @@ function main() {
     const key = arg.slice(2);
     if (!allowed.includes(key)) fail(`Unknown option: ${arg} (task.js --help)`);
     if (Object.hasOwn(opts, key)) fail(`Repeated option: ${arg}`);
-    if (["all", "closed", "json", "quiet", "undo"].includes(key)) { opts[key] = true; continue; }
+    if (["all", "closed", "json", "quiet", "undo", "told"].includes(key)) { opts[key] = true; continue; }
     // A value is the next argument whatever it starts with: a note or question may begin with "--" (the dialog passes
     // what you typed).
     if (i + 1 >= args.length) fail(`Missing value for ${arg}`);
@@ -183,7 +183,10 @@ function main() {
     // Done or dropped by the agent, it stays in the dialog's Open until you archive it: you see it's done and move it
     // yourself (user, 2026-12-08). Done or dropped by you, you've seen it: archived at once. Reopened: neither.
     const { closed: _was, archived: _gone, ...rest } = d;
-    write({ ...rest, status, ...(ln !== undefined ? { line: ln } : {}), updated: now,
+    // --told: the dialog messaged the agent about it in the same act (Doing: "start it"), so a quiet task it hadn't
+    // picked up yet is now seen, and its inbox won't hand it over again (user, 2026-12-08).
+    if (opts.told && !byYou) fail("--told is for --by you");
+    write({ ...rest, status, ...(ln !== undefined ? { line: ln } : {}), ...(opts.told ? { seen: true } : {}), updated: now,
       ...(closing ? { closed: _was && !OPEN.includes(d.status) ? _was : now, ...(byYou ? { archived: now } : {}) } : {}),
       thread: [...d.thread, { from: byYou ? "you" : "agent", kind: "status", status, text: opts.note ?? ln ?? "", at: now }] });
     console.log(`${id}: ${status}`);

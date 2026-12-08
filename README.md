@@ -203,6 +203,10 @@ An agent that needs your approval (text to post, a merge, a pick between options
 in chat. You see the exact text it proposes and answer in the Decisions dialog: the ? in the top bar, or right-click a
 card and pick the decision. The answer goes back to the agent as a message (`hc send`).
 
+![The Decisions dialog: a proposal with SQL, your question and the agent's reply](docs/decisions.png)
+
+> db-index-review asks to add an index in production. You asked about checkout, it replied, and **Run it** or **Not now** answers.
+
 - **One tab per decision**, labeled with its ticket, PR or a short name. Those waiting on you come first. **Open** and
   **Archive** switch lists; the archive keeps the last 200, and you can clear all of it or remove one.
 - **The thread reads like a chat.** The proposal, rendered as markdown (or **Raw**, to select and copy any part), with
@@ -213,6 +217,8 @@ card and pick the decision. The answer goes back to the agent as a message (`hc 
 - **Answer** with one button per option (Yes / No unless the agent gave others), or **Ask** (⌘Enter) to ask a
   question first. Enter adds a line. **Go to agent** jumps to its terminal; **Dismiss** closes the
   decision without telling the agent.
+- **Part of a task.** A decision an agent asks while working on a task carries that task's label next to the agent's
+  name. Click it to open the task in the [Tasklist](#tasklist).
 
 The rules reach each agent through the `SessionStart` hook that Connect adds. Agents run
 `mods/veroboard/agent/core/decide.js` (`--help` lists every command); decisions live in
@@ -308,6 +314,10 @@ An agent juggling several things (tickets, then a PR review you asked for in pas
 files what it needs from you ("Request a reviewer on #1234") as a task for you. You see them in the Tasklist, the ✓
 in the top bar, instead of scrolling the chat. Right-click a card to open one of its tasks.
 
+![The Tasklist: tasks for you and per agent, one waiting on a linked decision](docs/tasklist.png)
+
+> migrate-auth's task waits on you: its status line with the note under it, then the linked decision with **Keep it** and **Remove it**. On the left, **For you**, then one group per agent.
+
 - **List and detail.** On the left: **For you**, then one group per agent (doing, then waiting, then todo), then
   **Ended** for agents that exited. Each task shows its label, its status and one line on where it stands. **Open**
   and **Archive** switch lists.
@@ -316,10 +326,14 @@ in the top bar, instead of scrolling the chat. Right-click a card to open one of
   archive. Archived tasks are kept 30 days.
 - **Talk about one task.** **Ask** (⌘Enter) sends the agent a question about that task; **Where are we?** asks for its
   status in one click. The agent answers on the task, not in chat.
-- **Change it.** Todo, Doing, Waiting, Done or Drop. When you finish a task the agent filed for you, or drop or finish
-  one of its own, the agent is told. **Hand to…** gives a task to another agent, or to you.
-- **+ Task** adds one for yourself or for an agent: **Send now** messages the agent; **Add quietly** reaches it with
-  its next prompt instead, without interrupting.
+- **Change it.** Todo, Doing, Waiting, Done or Drop. Moving an agent's task from Todo to Doing tells it to start. When
+  you finish a task the agent filed for you, or drop or finish one of its own, the agent is told too. **Hand to…** gives a task to another agent, or to you.
+- **+ Task** adds one for yourself or for an agent (the + next to a group's name picks that agent): **Send now**
+  messages the agent; **Add quietly** reaches it with its next prompt instead, without interrupting.
+- **Decisions on a task.** When an agent needs your answer while working on a task, it queues a
+  [decision](#decisions) linked to the task. The task shows it as a card in its chat, and you answer it there with the
+  same buttons, or click **Open in Decisions**. Once answered, the task keeps one line ("Decision: Post this? → Yes");
+  click it to see the decision in the archive.
 - **Nothing gets lost.** After a compaction or a resume, the `SessionStart` hook gives the agent its open tasks again.
   A session resumed in a new terminal takes its tasks along.
 - Agents don't recap their tasks in chat unless you ask.

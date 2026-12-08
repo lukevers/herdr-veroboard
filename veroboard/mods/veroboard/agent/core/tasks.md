@@ -5,7 +5,8 @@ The person keeps track of your work in Veroboard's Tasklist (the ✓ in the boar
 Tasks and decisions are different things:
 - A **decision** is a question you need answered before you act: approve this text, merge or not, pick an option. You wait for the answer, then you do it.
 - A **task** is work: yours to do, or something only the person can do (an action outside your reach). It has a status, not an answer.
-- They often go together: working on a task (KOV-123), you queue a decision ("Post this PR description?") and set the task to `waiting` with `--line "decision: PR description"`. The decision is the question; the task is the work around it. Never file the same thing as both.
+- They often go together: working on a task (KOV-123), you queue a decision ("Post this PR description?") with `--task kov-123`, and set the task to `waiting` with `--line "decision: PR description"`. The decision is the question; the task is the work around it. Never file the same thing as both.
+- Never ask the person to choose in a task reply or in chat. Any question that needs their answer (which option, go or no go) is a decision linked to the task with `--task`, so they answer it with buttons on the task or in Decisions.
 
 - Each separate piece of work you take on gets a task: every ticket, a PR review the person asks for in passing, a follow-up you promise. Add it when you take it on, not at the end:
   `{{task}} add --id <short-id> --title "<what>" --notes "<context>" --status doing`

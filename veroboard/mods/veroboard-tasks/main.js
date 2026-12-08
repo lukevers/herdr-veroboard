@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle, TextView, EditorState, Editor } from "gpui-base";
-import { agents, terminals, shared, setShared, theme, run, exec, hc, home, appHome, readTextFile, watchFolder, checking } from "herdr";
+import { agents, terminals, shared, setShared, theme, run, exec, hc, home, appHome, readTextFile, watchFolder, checking, props, openOverlay, closeOverlay } from "herdr";
 
 // The Tasklist (user, 2026-12-08): every task the agents track, the ones they filed for you, and yours, in a list beside
 // one task's detail. A sibling of the Decisions dialog: same surfaces, buttons and chat. Mods can only import their own
@@ -155,10 +155,22 @@ const asked = d => lastOf(d)?.from === "you" && lastOf(d)?.kind === "ask";
 const replied = d => lastOf(d)?.from === "agent" && lastOf(d)?.kind === "reply";
 // Thread entries drawn as chat bubbles (and so may hold code blocks); status and handoff are one muted line.
 const bubbly = e => e.kind === "ask" || e.kind === "reply" || e.kind === "note";
+// Decisions linked to a task (user, 2026-12-08: "link decisions to tasks, answerable in both"). A decision's key is the
+// Decisions dialog's own: [terminal, id] while open, `archive:<file>` once closed.
+const decisionKey = x => x.file ? `archive:${x.file}` : JSON.stringify([x.terminal, x.id]);
+// What a decision's code blocks are keyed under: never a task id, since a decision may share its id with one.
+const decisionHost = x => ({ id: `decision:${decisionKey(x)}` });
+const PLACEHOLDER = "Ask about this task, or add a note to a status change…";
+const DECISION_PLACEHOLDER = "Ask about the decision, or add a note to your answer…";
 
 export default class Tasklist extends View {
   init(_p, cx) {
     this.tasks = [];
+    // Open decisions and the decision archive, and both indexed by task (open ones oldest first).
+    this.decisions = [];
+    this.decisionArchive = [];
+    this.openByTask = new Map();
+    this.closedByTask = new Map();
     this.view = "open";
     this.selections = {};
     this.drafts = new Map();
@@ -188,6 +200,15 @@ export default class Tasklist extends View {
         cx.notify();
       }
     });
+    // Decisions change on their own (an agent asks, updates, withdraws): a second watch, one reload.
+    cx.spawn(async cx => {
+      for (;;) {
+        try { await watchFolder(`${home()}/.config/veroboard/state/decisions`); }
+        catch { await cx.sleep(5000); }
+        await this.reload();
+        cx.notify();
+      }
+    });
   }
 
   async close() {
@@ -200,13 +221,19 @@ export default class Tasklist extends View {
     this.focus.release();
   }
 
-  async command(args) {
+  async command(args, script = "task.js") {
     const node = await readTextFile(`${home()}/.config/veroboard/state/node-path`).then(x => x?.trim(), () => "node");
-    const r = await exec(node || "node", [`${appHome()}/mods/veroboard/agent/core/task.js`, ...args], { timeout: 10000 });
-    if (r.code !== 0) throw new Error(r.stderr.trim() || `task.js exited ${r.code}`);
+    const r = await exec(node || "node", [`${appHome()}/mods/veroboard/agent/core/${script}`, ...args], { timeout: 10000 });
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `${script} exited ${r.code}`);
 
     return r.stdout;
   }
+
+  decide(args) { return this.command(args, "decide.js"); }
+
+  // The open decisions linked to a task, oldest first; the composer answers the first.
+  linked(d) { return this.openByTask.get(d.id) ?? []; }
+  closedLinked(d) { return this.closedByTask.get(d.id) ?? []; }
 
   async send(terminal, message) {
     const r = await hc(["send", terminal, joined(message)]);
@@ -219,22 +246,37 @@ export default class Tasklist extends View {
     try {
       do {
         this.reloadAgain = false;
-        const before = this.tasks.find(d => d.id === this.selected);
+        const before = this.tasks.find(d => d.id === this.selected), linkedBefore = before ? JSON.stringify([this.linked(before), this.closedLinked(before)]) : "";
         this.tasks = JSON.parse(await this.command(["list", "--all", "--json"]));
         this.error = null;
-        // Retained text states must be made in a task, never render (AGENTS.md); each open task keeps its own draft.
-        const open = new Set(this.tasks.filter(isOpen).map(d => d.id));
-        for (const [id, s] of this.drafts) if (!open.has(id) && !this.busy) { s.input.release(); this.drafts.delete(id); }
-        for (const d of this.tasks.filter(isOpen)) {
-          if (this.drafts.has(d.id)) continue;
-          const id = d.id, input = TextareaState.new({ placeholder: "Ask about this task, or add a note to a status change…", rows: 2 });
+        // The decisions, read alongside (user, 2026-12-08). A failing decide.js says so but leaves the tasks usable.
+        try {
+          this.decisions = JSON.parse(await this.decide(["list", "--all"]));
+          this.decisionArchive = JSON.parse(await this.decide(["archive", "list", "--all"]));
+        } catch (e) { this.error = `Decisions: ${oneLine(e.message ?? e)}`; }
+        this.openByTask = new Map();
+        this.closedByTask = new Map();
+        for (const x of [...this.decisions].sort((a, b) => a.at - b.at)) if (x.task) this.openByTask.set(x.task, [...this.linked({ id: x.task }), x]);
+        for (const x of this.decisionArchive) if (x.task && x.outcome) this.closedByTask.set(x.task, [...this.closedLinked({ id: x.task }), x]);
+        // Retained text states must be made in a task, never render (AGENTS.md); each open task keeps its own draft, and so
+        // does any task with an open decision (it can be answered from here). A placeholder can't change, so the state is
+        // made again, keeping its text, when a decision opens or closes on the task.
+        const wants = d => isOpen(d) || this.openByTask.has(d.id), keep = new Set(this.tasks.filter(wants).map(d => d.id));
+        for (const [id, s] of this.drafts) if (!keep.has(id) && !this.busy) { s.input.release(); this.drafts.delete(id); }
+        for (const d of this.tasks.filter(wants)) {
+          const asking = this.openByTask.has(d.id), previous = this.drafts.get(d.id);
+          if (previous && (previous.decision === asking || this.busy)) continue;
+          const id = d.id, input = TextareaState.new({ placeholder: asking ? DECISION_PLACEHOLDER : PLACEHOLDER, rows: 2, value: previous?.input.value() ?? "" });
+          previous?.input.release();
           input.on("change", (_e, cx) => cx.notify());
-          // The multiline input owns newlines; only its secondary submit (⌘Enter) asks.
+          // The multiline input owns newlines; only its secondary submit (⌘Enter) asks: the decision, when one is open.
           input.on("submit", (e, cx) => {
-            const current = this.tasks.find(x => x.id === id);
-            if (this.view === "open" && current && e.secondary && !e.shift) this.ask(current, cx);
+            const current = this.tasks.find(x => x.id === id), decision = current && this.linked(current)[0];
+            if (!current || !e.secondary || e.shift) return;
+            if (decision) this.decisionAct(current, decision, "ask", null, cx);
+            else if (this.view === "open") this.ask(current, cx);
           });
-          this.drafts.set(id, { input });
+          this.drafts.set(id, { input, decision: asking });
         }
         if (!this.titleInput) {
           this.titleInput = InputState.new({ placeholder: "What needs doing?" });
@@ -244,9 +286,12 @@ export default class Tasklist extends View {
         }
         // Native code views for fenced blocks in notes and chat, tracking removed or changed fences.
         const blockKeys = new Set(), t = theme();
-        for (const d of this.tasks) {
-          const sources = [...ruleSections(d.notes).map((text, c) => [`notes:${c}`, text]),
-            ...d.thread.flatMap((e, i) => bubbly(e) ? ruleSections(e.text).map((text, c) => [`${i}:${c}`, text]) : [])];
+        // An open linked decision's body and its asks and replies get theirs too, keyed under decisionHost (user, 2026-12-08).
+        const hosts = [...this.tasks.map(d => [d, [...ruleSections(d.notes).map((text, c) => [`notes:${c}`, text]),
+            ...d.thread.flatMap((e, i) => bubbly(e) ? ruleSections(e.text).map((text, c) => [`${i}:${c}`, text]) : [])]]),
+          ...this.decisions.filter(x => x.task).map(x => [decisionHost(x), [...ruleSections(x.body).map((text, c) => [`body:${c}`, text]),
+            ...x.thread.flatMap((e, i) => e.kind === "ask" || e.kind === "reply" ? ruleSections(e.text).map((text, c) => [`${i}:${c}`, text]) : [])]])];
+        for (const [d, sources] of hosts) {
           for (const [source, text] of sources) markdownParts(text).forEach((part, i) => {
             if (part.kind !== "code") return;
             const id = blockKey(d, source, i), previous = this.blocks.get(id);
@@ -271,7 +316,8 @@ export default class Tasklist extends View {
         }
         if (!this.items().some(d => d.id === this.selected)) this.selected = this.items()[0]?.id ?? null;
         const current = this.items().find(d => d.id === this.selected);
-        if (current && (!before || before.id !== current.id || JSON.stringify(before.thread) !== JSON.stringify(current.thread) || before.notes !== current.notes)) this.scrollLatest(current);
+        if (current && (!before || before.id !== current.id || JSON.stringify(before.thread) !== JSON.stringify(current.thread) || before.notes !== current.notes
+          || linkedBefore !== JSON.stringify([this.linked(current), this.closedLinked(current)]))) this.scrollLatest(current);
         if (current && reveal) this.revealRow(current);
       } while (this.reloadAgain);
     } catch (e) { this.error = oneLine(e.message ?? e); }
@@ -286,11 +332,11 @@ export default class Tasklist extends View {
     const byStatus = (a, b) => ORDER[a.status] - ORDER[b.status] || a.at - b.at;
     const out = [], forYou = open.filter(d => d.owner === "you").sort(byStatus);
     if (forYou.length) out.push({ key: "you", title: "For you", tasks: forYou });
-    // Only agents with tasks get a group: an empty one per live agent would be most of the list.
-    for (const a of agents().filter(a => live(a.address))) {
-      const tasks = theirs.filter(d => d.agent?.terminal === a.address).sort(byStatus);
-      if (tasks.length) out.push({ key: `agent:${a.address}`, title: a.tab_name || a.address, terminal: a.address, tasks });
-    }
+    // Agents with tasks first; then every other live agent as a bare header, so each has its + (new task for it; user,
+    // 2026-12-08).
+    const live_ = agents().filter(a => live(a.address)), mine = a => theirs.filter(d => d.agent?.terminal === a.address).sort(byStatus);
+    for (const a of live_) if (mine(a).length) out.push({ key: `agent:${a.address}`, title: a.tab_name || a.address, terminal: a.address, tasks: mine(a) });
+    for (const a of live_) if (!mine(a).length) out.push({ key: `agent:${a.address}`, title: a.tab_name || a.address, terminal: a.address, tasks: [], idle: true });
     const ended = theirs.filter(d => !d.agent || !live(d.agent.terminal)).sort(byStatus);
     if (ended.length) out.push({ key: "ended", title: "Ended", tasks: ended });
 
@@ -325,7 +371,9 @@ export default class Tasklist extends View {
 
   // The last direct child of the messages is a small end marker: even a reply taller than the view scrolls to its end.
   scrollLatest(d) {
-    this.scroll.scroll_to_item(Number(Boolean(d.notes.trim())) + d.thread.length + Number(this.waiting(d)) + Number(!d.notes.trim() && !d.thread.length));
+    const linked = this.linked(d).length, closed = this.closedLinked(d).length, notes = Boolean(d.notes.trim());
+    this.scroll.scroll_to_item(Number(notes) + d.thread.length + closed + linked + Number(this.waiting(d))
+      + Number(!notes && !d.thread.length && !closed && !linked));
   }
 
   waiting(d) { return isOpen(d) && Boolean(d.agent) && asked(d); }
@@ -391,13 +439,17 @@ export default class Tasklist extends View {
     }, cx);
   }
 
-  // What the agent hears when you change a status (user, 2026-12-08): only that you finished or dropped its task, or did
-  // the one it filed for you. Other moves are yours to make quietly.
+  // What the agent hears when you change a status (user, 2026-12-08): to start its task (todo to doing), that you
+  // finished or dropped it, or did the one it filed for you. Other moves are yours to make quietly.
   statusMessage(d, status, note) {
+    const tail = note ? ` Note: ${note}` : "";
+    // Start it (user, 2026-12-08: "if I move an agent's task from todo to doing it should tell the agent to start"). A quiet
+    // one it hasn't picked up yet is told too: the message carries it, and --told keeps the inbox from repeating it.
+    if (d.owner === "agent" && d.status === "todo" && status === "doing")
+      return `Start task "${d.title}" (id: ${d.id}) now. It's on your Tasklist (task.js show ${d.id}); set its status as you go.${tail}`;
     // A task given quietly that the agent hasn't picked up yet: it never heard of it, so there's nothing to tell it
     // (user, 2026-12-08: dropping one sent "stop work on it" for work it never had).
     if (d.seen === false) return null;
-    const tail = note ? ` Note: ${note}` : "";
     if (d.owner === "agent" && status === "done") return `Task "${d.title}" (id: ${d.id}) was marked done by the person.${tail}`;
     if (d.owner === "agent" && status === "dropped") return `Task "${d.title}" (id: ${d.id}) was dropped by the person: stop work on it.${tail}`;
     if (d.owner === "you" && d.by === "agent" && status === "done") return `Task "${d.title}" (id: ${d.id}) is done (the person did it).${tail}`;
@@ -409,7 +461,7 @@ export default class Tasklist extends View {
     const s = this.drafts.get(d.id), note = s?.input.value().trim() ?? "";
     const message = d.agent && live(d.agent.terminal) ? this.statusMessage(d, status, note) : null;
     this.perform(async () => {
-      await this.command(["status", d.id, status, "--by", "you", ...(note ? ["--note", note] : [])]);
+      await this.command(["status", d.id, status, "--by", "you", ...(note ? ["--note", note] : []), ...(message ? ["--told"] : [])]);
       if (note) s.input.set_value("");
       if (message) await this.send(d.agent.terminal, message);
     }, cx);
@@ -424,13 +476,41 @@ export default class Tasklist extends View {
     }, cx);
   }
 
+  // Answer or ask a linked decision from the task, exactly as the Decisions dialog's act() does (user, 2026-12-08): only
+  // while its agent is live; tell it first, then record, so a message that never arrived isn't on the decision. The
+  // composer's text is the note (one line), cleared after.
+  decisionAct(d, x, kind, option, cx) {
+    const s = this.drafts.get(d.id), note = joined(s?.input.value().trim() ?? "");
+    if (!s || !live(x.terminal) || (kind === "ask" && !note)) return;
+    this.perform(async () => {
+      await this.send(x.terminal, kind === "ask" ? `About decision "${x.title}" (id: ${x.id}), not decided yet: ${note}`
+        : `Decision on "${x.title}" (id: ${x.id}): ${option.toUpperCase()}.${note ? ` Note: ${note}` : ""}`);
+      await this.decide(kind === "ask" ? ["note", "--terminal", x.terminal, "--id", x.id, "--text", note]
+        : ["resolve", x.id, "--terminal", x.terminal, "--outcome", "answered", "--option", option, ...(note ? ["--note", note] : [])]);
+      s.input.set_value("");
+    }, cx);
+  }
+
+  // Over to the Decisions dialog on one decision (user, 2026-12-08: "click from the decision to the task, and backwards"):
+  // it picks up shared "veroboard.decisionFocus" when it opens, sized as the menu's openDecision() opens it.
+  openInDecisions(key) {
+    setShared("veroboard.decisionFocus", key);
+    let vp = null;
+    try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
+    const overlay = props()?.overlay;
+    if (overlay) closeOverlay(overlay);
+    openOverlay({ mod: "veroboard-decisions", kind: "dialog",
+      width: vp ? Math.round(vp.width * 0.75) : 852, height: vp ? Math.round(vp.height * 0.75) : 760 });
+  }
+
   remove(d, cx) { this.perform(async () => { await this.command(["remove", d.id]); }, cx); }
   // Out of Open once you've seen it's done (user, 2026-12-08); --undo brings it back.
   archive(list, undo, cx) { this.perform(async () => { for (const d of list) await this.command(["archive", d.id, ...(undo ? ["--undo"] : [])]); }, cx); }
 
-  openForm(cx) {
+  // `to`: who it's for, preset by a group's + ("me" or an agent's terminal); what you typed stays.
+  openForm(cx, to = "me") {
     if (!this.titleInput) return;
-    this.form = { for: "me" };
+    this.form = { for: to };
     this.handOpen = null;
     this.actionError = null;
     this.titleInput.focus();
@@ -551,7 +631,7 @@ export default class Tasklist extends View {
   }
 
   // One thread entry: a question or reply as a bubble; a status move or handoff as one centered muted line
-  // (`<who> moved it to doing · <text> · 5m ago`; user, 2026-12-08).
+  // (`<who> moved it to doing · 5m ago`), with any note under it as a quiet message (user, 2026-12-08).
   entry(d, e, name, t) {
     const i = d.thread.indexOf(e), you = e.from === "you", who = you ? "You" : name ?? "The agent";
     if (bubbly(e)) return this.bubble(d, { you, who, what: e.kind === "ask" ? "asked" : e.kind === "reply" ? "replied" : "note",
@@ -559,10 +639,66 @@ export default class Tasklist extends View {
     const handed = e.kind === "handoff" && e.text.match(/^Handed it to (.+)$/);
     const what = e.kind === "status" ? `moved it to ${e.status ?? "?"}` : handed ? `handed it to ${nameOf(handed[1])}`
       : e.text ? e.text[0].toLowerCase() + e.text.slice(1) : "handed it over";
-    const text = [`${who} ${what}`, ...(e.kind === "status" && e.text ? [oneLine(e.text)] : []), `${ago(Date.now() - e.at)} ago`].join(" · ");
+    const line = h_flex().id(`line-${d.id}-${i}`).w_full().flex_none().justify_center()
+      .child(div().max_w("85%").min_w(0).text_center().whitespace_normal().text_size(11).text_color(t.muted)
+        .child(`${who} ${what} · ${ago(Date.now() - e.at)} ago`));
+    // What a status change says (its --line, or your note) is its own quiet message under the line, on its writer's side
+    // like a bubble, but headerless and dimmer, so it doesn't read as a real message (user, 2026-12-08).
+    const note = e.kind === "status" ? e.text?.trim() : "";
+    if (!note) return line;
+    return v_flex().w_full().flex_none().min_w(0).gap(6)
+      .child(line)
+      .child(h_flex().w_full().flex_none().min_w(0).when(you, el => el.justify_end())
+        .child(div().id(`line-note-${d.id}-${i}`).max_w("85%").min_w(0).flex_none().px(12).py(7).rounded(8)
+          .bg(alpha(you ? t.accent : t.foreground, "0a")).border(1).border_color(alpha(you ? t.accent : t.foreground, "1a"))
+          .whitespace_normal().text_size(12).text_color(t.muted).child(note)));
+  }
 
-    return h_flex().id(`line-${d.id}-${i}`).w_full().flex_none().justify_center()
-      .child(div().max_w("85%").min_w(0).text_center().whitespace_normal().text_size(11).text_color(t.muted).child(text));
+  // An open decision linked to the task, as a card in its chat (user, 2026-12-08): Decisions' proposal bubble with a pink
+  // edge. Header: Decision · agent · age, and Open in Decisions; then the title, its context, the body as the dialog
+  // renders it, and its own thread compactly (asks and replies as bubbles, an update as one line).
+  decisionCard(x, t) {
+    const key = decisionKey(x), host = decisionHost(x), name = nameOf(x.terminal), c = t.blocked, edge = alpha(c, "66");
+    const header = h_flex().h(36).flex_none().w_full().min_w(0).px(12).gap(8).items_center().bg(alpha(c, "14")).border_b(1).border_color(edge)
+      .child(div().flex_none().text_size(12).font_semibold().text_color(c).child("Decision"))
+      .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(`${name} · ${ago(Date.now() - x.at)} ago`))
+      .child(div().flex_1())
+      .child(button(`open-decision-${key}`, "Open in Decisions", t, () => this.openInDecisions(key), false, false,
+        "Open this decision in the Decisions dialog.", true));
+    const thread = [...x.thread].sort((a, b) => a.at - b.at).flatMap(e => {
+      const i = x.thread.indexOf(e), you = e.from === "you";
+      if (e.kind === "update") return [div().flex_none().w_full().text_center().text_size(11).text_color(t.muted)
+        .child(`${name} updated the proposal · ${ago(Date.now() - e.at)} ago`)];
+      if (e.kind !== "ask" && e.kind !== "reply") return [];
+      return [this.bubble(host, { you, who: you ? "You" : name, what: you ? "asked" : "replied", at: e.at,
+        body: this.sections(host, String(i), e.text, `decision-msg-${key}-${e.at}-${i}`, t) }, t)];
+    });
+
+    return v_flex().id(`decision-card-${key}`).w_full().min_w(0).flex_none().rounded(8).overflow_hidden().bg(t.card).border(1).border_color(edge)
+      .child(header)
+      .child(v_flex().w_full().min_w(0).flex_none().p(12).gap(12)
+        .child(div().w_full().min_w(0).flex_none().whitespace_normal().text_size(13).font_semibold().text_color(t.foreground).child(x.title))
+        .when(Boolean(x.context), el => el.child(div().w_full().min_w(0).flex_none().whitespace_normal().text_size(12).text_color(t.muted).child(x.context)))
+        .child(this.sections(host, "body", x.body, `decision-body-${key}`, t))
+        .when(thread.length > 0, el => el.child(div().h(1).w_full().flex_none().bg(t.edge))
+          .child(v_flex().w_full().min_w(0).flex_none().gap(10).children(thread)))
+        .when(x.waiting === "agent", el => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`Waiting on ${name}…`))));
+  }
+
+  // A closed linked decision: one centered line in the task's chat, at the time it closed (user, 2026-12-08). A click opens
+  // it in Decisions' archive.
+  closedLine(x, t) {
+    const key = decisionKey(x), o = x.outcome, answered = o.kind === "answered";
+    const tail = o.kind === "dismissed" ? "you dismissed it" : `${nameOf(x.terminal)} withdrew it`;
+    return h_flex().w_full().flex_none().justify_center()
+      .child(h_flex().id(`decision-line-${key}`).max_w("85%").min_w(0).px(8).py(2).gap(4).items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(t.muted).hover(s => s.bg(alpha(t.accent, "14")).text_color(t.foreground))
+        .tooltip("Open it in Decisions' archive").on_click((_e, cx) => { cx.stop_propagation(); this.openInDecisions(key); })
+        .child(div().flex_none().child("Decision:"))
+        .child(div().min_w(0).truncate().child(x.title))
+        .when(answered, el => el.child(div().flex_none().child("→")).child(div().flex_none().text_color(t.done).child(o.option ?? ""))
+          .child(div().flex_none().child(`· ${ago(Date.now() - o.at)} ago`)))
+        .when(!answered, el => el.child(div().flex_none().child(`· ${tail}`))));
   }
 
   // A row in the left list: status dot, label and title; under them where it stands, and small marks for what's new.
@@ -587,6 +723,9 @@ export default class Tasklist extends View {
           // Given quietly and not picked up yet (user, 2026-12-08).
           .when(d.seen === false && isOpen(d), el => el.child(pill(t, "queued", t.muted).h(16).px(6).text_size(10)))
           .when(isOpen(d) && asked(d), el => el.child(div().flex_none().text_size(10.5).text_color(t.blocked).child("asked")))
+          // A linked decision waiting on your answer (user, 2026-12-08): Decisions' pink ?.
+          .when(this.linked(d).some(x => x.waiting === "you"), el => el.child(div().id(`decision-mark-${d.id}`).flex_none()
+            .tooltip("A decision waits on your answer").child(svg("mods/veroboard/question.svg").size(10).text_color(t.blocked))))
           .when(replied(d), el => el.child(div().id(`replied-${d.id}`).size(7).flex_none().rounded(4).bg(t.accent)
             .tooltip(`${last.from === "agent" && d.agent ? nameOf(d.agent.terminal) : "The agent"} replied ${ago(Date.now() - last.at)} ago`)))));
   }
@@ -596,12 +735,21 @@ export default class Tasklist extends View {
     return v_flex().id("task-list").w(300).h_full().flex_none().min_h(0).bg(t.head).border_r(1).border_color(alpha(t.accent, "26"))
       .px(6).py(8).gap(2).overflow_y_scrollbar().track_scroll(this.listScroll)
       .children(entries.map((e, i) => e.kind === "row" ? this.row(e.d, e.group, t)
-        : h_flex().id(`group-${e.g.key}`).w_full().min_w(0).flex_none().h(26).px(10).gap(6).items_center().when(i > 0, el => el.mt(8))
-          .text_size(10.5).font_semibold().text_color(e.g.key === "you" ? t.accent : t.muted)
+        : h_flex().id(`group-${e.g.key}`).w_full().min_w(0).flex_none().h(26).px(10).gap(6).items_center()
+          // Agents with nothing on: a tight roster, not spaced like groups with rows.
+          .when(i > 0, el => el.mt(e.g.idle && entries[i - 1]?.g?.idle ? 0 : 8))
+          .text_size(10.5).font_semibold().text_color(e.g.key === "you" ? t.accent : e.g.idle ? t.dim : t.muted)
           .child(div().min_w(0).truncate().child(e.g.title))
           .when(Boolean(e.g.terminal), el => el.child(pill(t, e.g.terminal).h(16).px(6).text_size(10).font_family("JetBrains Mono")))
           .child(div().flex_1())
-          .child(div().flex_none().text_color(t.dim).font_normal().child(String(e.g.tasks.length)))))
+          .when(e.g.tasks.length > 0, el => el.child(div().flex_none().text_color(t.dim).font_normal().child(String(e.g.tasks.length))))
+          // + : the new-task form, already set for this agent (or for you) (user, 2026-12-08).
+          .when(e.g.key === "you" || Boolean(e.g.terminal), el => el.child(h_flex().id(`new-${e.g.key}`).size(20).flex_none().items_center().justify_center()
+            .rounded(5).cursor_pointer().text_size(14).font_normal().text_color(t.muted).border(1).border_color("#00000000")
+            .hover(st => st.bg(alpha(t.accent, "1a")).border_color(alpha(t.accent, "55")).text_color(t.foreground))
+            .tooltip(e.g.key === "you" ? "New task for you" : `New task for ${e.g.title}`)
+            .on_click((_e, cx) => { cx.stop_propagation(); this.openForm(cx, e.g.key === "you" ? "me" : e.g.terminal); })
+            .child("+")))))
       // Archive every finished one at once, after you've looked them over.
       .when(this.view === "open" && this.finished().length > 1, el => el.child(h_flex().w_full().flex_none().mt(10).px(4)
         .child(button("archive-finished", `Archive ${this.finished().length} done`, t, cx => this.archive(this.finished(), false, cx), this.busy, false,
@@ -658,7 +806,7 @@ export default class Tasklist extends View {
     // The status row (user, 2026-12-08): the current one selected; a click moves it, with the composer's text as its note.
     const tip = (status) => {
       const m = d.agent && !gone ? this.statusMessage(d, status, "") : null;
-      return `Move it to ${STATUS_LABEL[status].toLowerCase()}${m ? `, and tell ${name}` : ""}.${open && d.agent ? " What you typed below goes along as a note." : ""}`;
+      return `Move it to ${STATUS_LABEL[status].toLowerCase()}${m ? status === "doing" ? `, and tell ${name} to start it` : `, and tell ${name}` : ""}.${open && d.agent ? " What you typed below goes along as a note." : ""}`;
     };
     const statuses = h_flex().flex_none().min_w(0).px(16).py(8).gap(8).items_center().bg(t.strip).border_b(1).border_color(t.edge)
       .child(segmented(`status-${key}`, ["todo", "doing", "waiting", "done", "dropped"].map(v => ({ value: v,
@@ -674,33 +822,45 @@ export default class Tasklist extends View {
       .when(Boolean(d.archived), el => el.child(button(`unarchive-${key}`, "Back to Open", t, cx => this.archive([d], true, cx), this.busy, false,
         "Put it back in Open, still done.")))
       .when(!open, el => el.child(button(`remove-${key}`, "Remove", t, cx => this.remove(d, cx), this.busy, false, "Delete this task for good.")));
-    const notes = d.notes.trim(), entries = [...d.thread].sort((a, b) => a.at - b.at);
+    // The thread and the closed linked decisions, in time order; the open ones as cards after them (user, 2026-12-08).
+    const notes = d.notes.trim(), linked = this.linked(d), decision = linked[0];
+    const entries = [...d.thread.map(e => ({ at: e.at, draw: () => this.entry(d, e, name, t) })),
+      ...this.closedLinked(d).map(x => ({ at: x.outcome.at, draw: () => this.closedLine(x, t) }))].sort((a, b) => a.at - b.at);
     const messages = v_flex().id("task-messages").flex_1().min_h(0).min_w(0).w_full().px(16).py(16).gap(16).bg(t.list)
       .on_size_change((size, cx) => { if (size.height > 0 && this.messagesHeight !== size.height) { this.messagesHeight = size.height; cx.notify(); } })
       .overflow_y_scrollbar().track_scroll(this.scroll)
       .when(Boolean(notes), el => el.child(this.bubble(d, { you: d.by === "you", who: "Notes",
         what: d.by === "you" ? "You" : name ?? "Agent", at: d.at, wide: true, body: this.sections(d, "notes", d.notes, `notes-${key}`, t) }, t)))
-      .children(entries.map(e => this.entry(d, e, name, t)))
-      .when(!notes && !entries.length, el => el.child(div().flex_none().w_full().text_center().text_size(11.5).text_color(t.muted)
+      .children(entries.map(e => e.draw()))
+      .children(linked.map(x => this.decisionCard(x, t)))
+      .when(!notes && !entries.length && !linked.length, el => el.child(div().flex_none().w_full().text_center().text_size(11.5).text_color(t.muted)
         .child(d.agent ? `No notes or messages yet.${d.line ? ` ${name}: ${d.line}` : ""}` : "Your own task: no agent on it.")))
       .when(this.waiting(d), el => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`Waiting on ${name}…`)))
       .child(div().h(1).flex_none());
     const error = this.actionError ? div().flex_none().px(16).py(6).min_w(0).truncate().text_size(11.5).text_color(t.ansi1 ?? t.blocked)
       .bg(t.strip).child(this.actionError) : null;
     // No composer for your own task (no agent to talk to) or a closed one (user, 2026-12-08). A gone agent keeps the box:
-    // its text can still be a status note.
-    const composer = open && d.agent && s ? v_flex().id(`composer-${key}`).flex_none().min_w(0).px(16).py(12).gap(8).bg(t.strip)
+    // its text can still be a status note. An open linked decision always brings it, with Decisions' bar: one button per
+    // option, then Where are we? (the task's) and Ask (the decision's) (user, 2026-12-08).
+    const dname = decision ? nameOf(decision.terminal) : null, dgone = decision ? !live(decision.terminal) : false;
+    const composer = s && ((open && d.agent) || decision) ? v_flex().id(`composer-${key}`).flex_none().min_w(0).px(16).py(12).gap(8).bg(t.strip)
       .border_t(1).border_color(t.edge).track_focus(this.focus)
       .child(Textarea.new(s.input).h(56).w_full().px(12).py(8).rounded(6).bg(t.well).border(1).border_color(alpha(t.accent, "55"))
         .text_size(12.5).text_color(t.foreground).disabled(Boolean(this.busy)))
       .child(h_flex().gap(8).items_center()
-        .when(gone, el => el.child(div().text_size(11.5).text_color(t.muted).child("agent gone")))
+        .when(Boolean(decision), el => el.children((decision.options ?? []).map((label, i) => button(`${key}-option-${i}`, label, t,
+          cx => this.decisionAct(d, decision, "answer", label, cx), this.busy || dgone, i === 0,
+          dgone ? `${dname} has exited.` : `Answer “${label}”: ${dname} gets it as a message, with anything you typed above as a note.`))))
+        .when(decision ? dgone : gone, el => el.child(div().text_size(11.5).text_color(t.muted).child("agent gone")))
         .child(div().flex_1())
         .when(Boolean(this.busy), el => el.child(div().text_size(11.5).text_color(t.muted).child("Sending…")))
-        .child(button(`where-${key}`, "Where are we?", t, cx => this.whereAreWe(d, cx), this.busy || gone, false,
-          gone ? `${name} has exited.` : `Ask ${name} for a short status on this task.`))
-        .child(button(`ask-${key}`, "Ask", t, cx => this.ask(d, cx), this.busy || gone || !s.input.value().trim(), true,
-          gone ? `${name} has exited.` : `Send what you typed to ${name} as a question about this task. (⌘Enter)`))) : null;
+        .when(Boolean(d.agent), el => el.child(button(`where-${key}`, "Where are we?", t, cx => this.whereAreWe(d, cx), this.busy || gone || !open, false,
+          gone ? `${name} has exited.` : `Ask ${name} for a short status on this task.`)))
+        .when(Boolean(decision), el => el.child(button(`ask-${key}`, "Ask", t, cx => this.decisionAct(d, decision, "ask", null, cx),
+          this.busy || dgone || !s.input.value().trim(), false,
+          dgone ? `${dname} has exited.` : `Send what you typed to ${dname} as a question about the decision, without deciding. It stays open. (⌘Enter)`)))
+        .when(!decision, el => el.child(button(`ask-${key}`, "Ask", t, cx => this.ask(d, cx), this.busy || gone || !s.input.value().trim(), true,
+          gone ? `${name} has exited.` : `Send what you typed to ${name} as a question about this task. (⌘Enter)`)))) : null;
 
     return v_flex().h_full().flex_1().min_h(0).min_w(0).child(top).child(statuses)
       .when(open && this.handOpen === key, el => el.child(this.handPanel(d, t)))

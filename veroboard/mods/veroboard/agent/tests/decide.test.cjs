@@ -413,5 +413,20 @@ try {
     const d = get("markdown");
     assert.equal(d.body, body); assert.equal(d.context, context); assert.equal(d.thread.at(-1).text, reply);
   });
+  test("tasks: --task links a decision to an existing task, kept on update, cleared with \"\"", () => {
+    bad(["add", "--id", "linked", "--title", "Post it?", "--task", "no-such-task"], /No task no-such-task/);
+    const tasks = path.join(testHome, ".config/veroboard/state/tasks");
+    fs.mkdirSync(tasks, { recursive: true });
+    fs.writeFileSync(path.join(tasks, "kov-1.json"), "{}");
+    add("linked", "--task", "kov-1");
+    assert.equal(get("linked").task, "kov-1");
+    add("linked", "--body", "new body");
+    assert.equal(get("linked").task, "kov-1", "an update keeps the link");
+    add("linked", "--task", "");
+    assert.equal(get("linked").task, undefined);
+    ok(["add", "--id", "linked", "--title", "Post it?", "--task", "kov-1"]);
+    ok(["resolve", "linked", "--outcome", "answered", "--option", "Yes"]);
+    assert.equal(archive().find(d => d.id === "linked").task, "kov-1", "the archive keeps it");
+  });
   console.log(`${passed} cases passed; throwaway HOME removed.`);
 } finally { fs.rmSync(testHome, { recursive: true, force: true }); }
