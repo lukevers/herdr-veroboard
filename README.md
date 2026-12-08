@@ -11,6 +11,8 @@ A Kanban board for your Claude Code and Codex agents, as a [Herdr](https://herdr
 - **Right-click** a card to pin it to Blocked or move it to Done.
 - **Decisions:** an agent queues what it needs you to approve, with the exact text. You answer in one dialog (the ?
   in the top bar), and the answer goes back to the agent.
+- **Tasklist:** what each agent is working on, and what it needs you to do, kept out of the chat. Ask about one task,
+  hand tasks out, and agents get their open tasks back after a compaction.
 - **Notifications** where you place them, over the board or the terminal, and a **bell** with the history, newest first.
 - **Child agents stay in their parent's space:** an agent's new tab opens next to it, not in the space you're viewing.
 - **The gear** opens settings: arrange the card and top bar, tune the Blocked rules, test a message.
@@ -35,10 +37,12 @@ What Connect adds. **Disconnect** takes out these and nothing else:
 | | | `subagentStatusLine` | Gives the card its sub-agent rows. If you have your own, it's kept and those rows don't show. |
 | | | `PreToolUse` hook (Bash) | The [launch guard](#launch-guard): a tab it opens for another agent lands in its own space, not the one you're viewing. |
 | | | `Stop`, `Notification` hooks | Ping the card: its glow, and the Blocked and Done clocks. |
-| | | `SessionStart` hook | Gives each session the [decision rules](#decisions): queue decisions with `decide.js` instead of asking in chat. Inside Herdr only. |
+| | | `SessionStart` hook | Gives each session the [decision rules](#decisions) and the [task rules](#tasklist), and after a resume or compaction its open tasks. Inside Herdr only. |
+| | | `UserPromptSubmit` hook (Quiet tasks) | Hands the agent tasks you gave it [quietly](#tasklist), with its next prompt. |
 | Codex | `~/.codex/hooks.json` | `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` hooks | Run `hook.js`, which records the agent's facts for its card. |
 | | | `PreToolUse` hook (Bash) | The [launch guard](#launch-guard), as for Claude Code. |
-| | | `SessionStart` hook (Decision rules) | The [decision rules](#decisions), as for Claude Code. |
+| | | `SessionStart` hook (Decision and task rules) | The [decision rules](#decisions) and [task rules](#tasklist), as for Claude Code. |
+| | | `UserPromptSubmit` hook (Quiet tasks) | [Quiet tasks](#tasklist), as for Claude Code. |
 | | `~/.codex/config.toml` | `hooks = true` under `[features]` | Codex runs hooks only with this on. Disconnect leaves it. |
 
 The board shows every agent without step 3, but only its lane, name and folder: the model, context, why it's blocked,
@@ -47,7 +51,7 @@ its sub-agents and the rest come from the connected scripts.
 ## Configure
 
 Every setting below is in the gear's dialog, one section per tab. Each change saves at once to
-`~/.config/veroboard/config.json` (the format: `config.example.json`). The Board, Card, Notifications and Decisions settings go
+`~/.config/veroboard/config.json` (the format: `config.example.json`). The Board, Card, Notifications and Decisions & tasks settings go
 in its `"board"` section. A setting you leave out uses its default. Reset (beside a changed setting) puts it back.
 
 ### Board
@@ -67,9 +71,10 @@ The items, in their default order:
 | Settings | `gear` | Left, 1st | Opens the settings. It can be moved, but not hidden. |
 | Notifications | `bell` | Left, 2nd | Lists what Herdr notified you about, newest first. The pill counts the new ones. |
 | Decisions | `decisions` | Left, 3rd | The ? button: opens the [Decisions](#decisions) dialog. The pill counts the decisions waiting on you, and turns it pink. |
-| Filter box | `filter` | Left, 4th | A search icon. Click it or press ⌘F and it opens as a box that filters the board by session name. Empty, it folds back on blur or Esc. |
-| Divider | `divider` | Left, 5th | A short line that sets items apart. + Divider adds more (`divider2`, `divider3`, …). Drag an added one into Hidden to remove it. |
-| Spaces | `spaces` | Left, 6th | All Spaces, then a chip for each space. Click a chip to show only that space's agents. |
+| Tasklist | `tasks` | Left, 4th | The ✓ button: opens the [Tasklist](#tasklist). The pill counts the open tasks for you, and finished ones you haven't archived. |
+| Filter box | `filter` | Left, 5th | A search icon. Click it or press ⌘F and it opens as a box that filters the board by session name. Empty, it folds back on blur or Esc. |
+| Divider | `divider` | Left, 6th | A short line that sets items apart. + Divider adds more (`divider2`, `divider3`, …). Drag an added one into Hidden to remove it. |
+| Spaces | `spaces` | Left, 7th | All Spaces, then a chip for each space. Click a chip to show only that space's agents. |
 | New space | `newSpace` | Left, 7th | The + button. It opens a new space. |
 | Agent count | `count` | Right, 1st | How many agents are on the board, or how many match the filter. |
 | Status pie | `pie` | Right, 2nd | How the agents split between Blocked, Waiting, Working and Done. |
@@ -114,6 +119,7 @@ The badges, in their default order. The name always starts line 1.
 | Agents it opened | `launched` | Line 1, right, 3rd | How many agents it opened that still run. |
 | Terminal ID | `address` | Line 1, right, 4th | Its Herdr terminal ID (`t21`): what `hc` and other agents call it. |
 | Decisions | `decisions` | Line 1, right, 5th | How many decisions this agent is waiting on you for. |
+| Tasks | `tasks` | Line 1, right, 6th | How many open tasks it tracks in the Tasklist (its own, not the ones for you). |
 | Opened by | `openedBy` | Hidden | The terminal ID of the agent that opened it, while that agent runs. Hover it to see that agent's name. Useful with patch cables off. Shown, it goes to line 1, right. |
 | Folder | `folder` | Line 2, left | The last folder of where it runs. |
 | Branch | `branch` | Line 2, right | Its git branch. Blue with a layers icon in a worktree. A merge or rebase in progress shows next to it. |
@@ -296,6 +302,35 @@ The built-in rules, each with a switch. Switching one off adds its ID to `blocke
 
 Paste an agent's last message to see which lane its card would go to, by your saved rules. **See rule** opens the rule that matched.
 
+### Tasklist
+
+An agent juggling several things (tickets, then a PR review you asked for in passing) tracks each one as a task, and
+files what it needs from you ("Request a reviewer on #1234") as a task for you. You see them in the Tasklist, the ✓
+in the top bar, instead of scrolling the chat. Right-click a card to open one of its tasks.
+
+- **List and detail.** On the left: **For you**, then one group per agent (doing, then waiting, then todo), then
+  **Ended** for agents that exited. Each task shows its label, its status and one line on where it stands. **Open**
+  and **Archive** switch lists.
+- **You archive, not the agent.** A task an agent finishes or drops stays in Open, marked done, until you've seen it
+  and click **Archive** (or **Archive N done** for all of them). One you mark done yourself goes straight to the
+  archive. Archived tasks are kept 30 days.
+- **Talk about one task.** **Ask** (⌘Enter) sends the agent a question about that task; **Where are we?** asks for its
+  status in one click. The agent answers on the task, not in chat.
+- **Change it.** Todo, Doing, Waiting, Done or Drop. When you finish a task the agent filed for you, or drop or finish
+  one of its own, the agent is told. **Hand to…** gives a task to another agent, or to you.
+- **+ Task** adds one for yourself or for an agent: **Send now** messages the agent; **Add quietly** reaches it with
+  its next prompt instead, without interrupting.
+- **Nothing gets lost.** After a compaction or a resume, the `SessionStart` hook gives the agent its open tasks again.
+  A session resumed in a new terminal takes its tasks along.
+- Agents don't recap their tasks in chat unless you ask.
+
+Agents run `mods/veroboard/agent/core/task.js` (`--help` lists every command); tasks live in
+`~/.config/veroboard/state/tasks/`. The settings are under Decisions & tasks.
+
+| Setting | Key | Default | Choices | What it does |
+|---|---|---|---|---|
+| Notify | `taskToast` | On | On, Off | A notification when an agent files a task for you, replies on a task, or finishes or drops one. The Decisions Sound switch plays for these too. |
+
 ## How it works
 
 `tap.js` wraps your status line. Each run, it records the agent's context, model, git state, background work and
@@ -340,6 +375,7 @@ First the gear → **Agents** → **Disconnect** for each agent. Then delete `~/
 `node tests/topbar.test.js`, `node tests/rows.test.js`, `node tests/view.test.js` and `bash tests/install.test.sh`. The
 decision queue's own: `node veroboard/mods/veroboard/agent/tests/decide.test.cjs`,
 `node veroboard/mods/veroboard/agent/tests/decisions-context.test.cjs` and
-`node veroboard/mods/veroboard-decisions/tests/decisions.test.cjs`.
+`node veroboard/mods/veroboard-decisions/tests/decisions.test.cjs`. The Tasklist's:
+`node veroboard/mods/veroboard/agent/tests/task.test.cjs`.
 
 Pairs well with [Dusk](https://github.com/lukevers/herdr-dusk). MIT licensed.

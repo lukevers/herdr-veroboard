@@ -9,9 +9,9 @@ let failed = 0;
 const test = (name, fn) => { try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); } };
 const line = (L) => L.lines[0];
 
-test('default bar: gear, bell, decisions, filter, divider, spaces, + | count, pie', () => {
+test('default bar: gear, bell, decisions, tasks, filter, divider, spaces, + | count, pie', () => {
   const L = topLayout(null);
-  assert.deepStrictEqual(line(L), { left: ['gear', 'bell', 'decisions', 'filter', 'divider', 'spaces', 'newSpace'], right: ['count', 'pie'] });
+  assert.deepStrictEqual(line(L), { left: ['gear', 'bell', 'decisions', 'tasks', 'filter', 'divider', 'spaces', 'newSpace'], right: ['count', 'pie'] });
   assert.deepStrictEqual(L.hidden, []);
 });
 test('added dividers stay where they are placed, on either side', () => {

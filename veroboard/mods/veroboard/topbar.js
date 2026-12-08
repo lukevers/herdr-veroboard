@@ -63,6 +63,15 @@ const decisionsButton = (t, n = 0) => h_flex().id("board-decisions").relative().
   .when(n > 0, el => el.child(h_flex().absolute().top(-6).right(-7).min_w(15).h(15).px(4).rounded(8).items_center().justify_center()
     .bg(t.blocked).text_color(t.canvas).text_size(9.5).font_semibold().child(n > 9 ? "9+" : String(n))));
 
+// The Tasklist (mods/veroboard-tasks; user, 2026-12-08): what agents are working on and what they need from you. Only the
+// open tasks for you, and finished ones you haven't archived, count, in the Working color, as Decisions counts in Blocked pink.
+const tasksButton = (t, n = 0) => h_flex().id("board-tasks").relative().size(27).flex_none().items_center().justify_center().rounded(6)
+  .cursor_pointer().bg(n ? alpha(t.working, "26") : t.surface).border(1).border_color(n ? alpha(t.working, "55") : t.border).text_color(n ? t.working : t.muted)
+  .tooltip(n ? `${n} task${n === 1 ? "" : "s"} for you to do or look over` : "Tasklist").hover(s => s.bg(t.hover).text_color(t.foreground))
+  .child(svg("mods/veroboard/icons/list-checks.svg").size(13))
+  .when(n > 0, el => el.child(h_flex().absolute().top(-6).right(-7).min_w(15).h(15).px(4).rounded(8).items_center().justify_center()
+    .bg(t.working).text_color(t.canvas).text_size(9.5).font_semibold().child(n > 9 ? "9+" : String(n))));
+
 // The filter, folded (user, 2026-11-20): a search icon and its key (⌘F), as tall as the other buttons. A click or ⌘F
 // opens the box in its place (main.js), focused; it folds back when it loses focus with nothing typed, or on Esc.
 const searchButton = (t) => h_flex().id("board-search-open").h(27).px(8).gap(5).flex_none().items_center().justify_center().rounded(6)
@@ -121,4 +130,4 @@ const renderTopBar = (pieces, t, o = {}) => {
     .children(line.right.map(place).filter(Boolean));
 };
 
-export { statPill, word, bellButton, decisionsButton, searchButton, SYMBOL, hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar };
+export { statPill, word, bellButton, decisionsButton, tasksButton, searchButton, SYMBOL, hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar };

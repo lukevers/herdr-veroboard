@@ -10,12 +10,13 @@ import {
 // The patch cables' drawing (shared with the settings dialog's example).
 import { cablePalette, cableLayers } from "./cables.js";
 // The top bar's pieces and how they're arranged (Veroboard settings → Board).
-import { SYMBOL, hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar, bellButton, decisionsButton, searchButton, statPill, word } from "./topbar.js";
+import { SYMBOL, hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar, bellButton, decisionsButton, tasksButton, searchButton, statPill, word } from "./topbar.js";
 // Veroboard settings: this mod opened as a dialog (mod.open veroboard) is the settings panel, not a board.
 import { SettingsPanel } from "./settings.js";
 import { agents, spaces, panes, terminals, focused, appHome, props, run, openOverlay, closeOverlay, setAgentOrder, theme, keys, nextCommand, shared, setShared, window, layout, readTextFile, watchFolder, home, settings, exec, notify, checking, playSound } from "herdr";
 // What marks a notification as a decision's (enrichNotices; the toasts show its title).
 const DECISION_ICON = "mods/veroboard/question.svg";
+const TASK_ICON = "mods/veroboard/icons/list-checks.svg";
 
 // The board's columns, by urgency. Herdr reports blocked, working, done (finished, not yet seen) and idle;
 // the board splits Herdr's done and idle by whether the agent still has something running for it:
@@ -130,7 +131,21 @@ export default class Board extends View {
     if (props()?.role === "toasts") return;
     // Only the board owns queue reads and new-decision notifications (user, 2026-11-20).
     this.decisions = [];
+    this.tasks = [];
     if (!props()?.role && !checking()) {
+      // The Tasklist (mods/veroboard-tasks; user, 2026-12-08): the board counts it and notifies, as for decisions.
+      this.taskSeen = new Map();
+      cx.timer.every(30000, cx => cx.spawn(async cx => { await this.loadTasks(); cx.notify(); }));
+      cx.spawn(async cx => {
+        await this.loadTasks();
+        cx.notify();
+        for (;;) {
+          try { await watchFolder(`${home()}/.config/veroboard/state/tasks`); }
+          catch { await cx.sleep(5000); }
+          await this.loadTasks();
+          cx.notify();
+        }
+      });
       this.decisionSeen = new Map();
       cx.timer.every(30000, cx => cx.spawn(async cx => { await this.loadDecisions(); cx.notify(); }));
       cx.spawn(async cx => {
@@ -255,6 +270,48 @@ export default class Board extends View {
     } catch (e) { console.log(`Decisions: ${e.message ?? e}`); }
     finally { this.decisionsLoading = false; }
   }
+  // Open tasks for you count on the top bar's ✓; each agent's own open tasks on its card. A task an agent files for you,
+  // and an agent's reply on a task, notify (Veroboard settings → Decisions → Tasklist; user, 2026-12-08). Your own
+  // changes never do: only an entry from the agent after the last one we saw.
+  async loadTasks() {
+    if (this.tasksLoading) { this.tasksAgain = true; return; }
+    this.tasksLoading = true;
+    try {
+      do {
+        this.tasksAgain = false;
+        const node = await readTextFile(`${home()}/.config/veroboard/state/node-path`).then(x => x.trim(), () => "node");
+        const r = await exec(node || "node", [`${appHome()}/mods/veroboard/agent/core/task.js`, "list", "--all", "--json"], { timeout: 10000 });
+        if (r.code !== 0) throw new Error(r.stderr || `task.js exited ${r.code}`);
+        const tasks = JSON.parse(r.stdout), open = tasks.filter(d => ["todo", "doing", "waiting"].includes(d.status));
+        const counts = Object.create(null), seen = new Map();
+        let chime = false;
+        for (const d of tasks) {
+          const last = d.thread.at(-1), previous = this.taskSeen.get(d.id), entry = JSON.stringify([d.thread.length, last?.at]);
+          seen.set(d.id, entry);
+          if (d.owner === "agent" && d.agent && open.includes(d)) counts[d.agent.terminal] = (counts[d.agent.terminal] ?? 0) + 1;
+          if (!this.tasksLoaded || VIEW.taskToast === false) continue;
+          const name = d.agent ? agents().find(a => a.address === d.agent.terminal)?.tab_name || d.agent.terminal : "";
+          const filed = !previous && d.by === "agent" && d.owner === "you" && open.includes(d);
+          const replied = previous && previous !== entry && last?.from === "agent" && last.kind === "reply";
+          // It stays in the Tasklist's Open until you archive it, so you hear it's done (user, 2026-12-08).
+          const finished = previous && previous !== entry && last?.from === "agent" && last.kind === "status" && ["done", "dropped"].includes(last.status);
+          if (!filed && !replied && !finished) continue;
+          notify({ title: filed ? `${name} needs you to do something` : finished ? `${name} ${last.status === "done" ? "finished" : "dropped"} a task` : `${name} replied on a task`, body: `${d.short} · ${d.title}`,
+            level: "info", icon: TASK_ICON, action: { name: "mod.open", args: { name: "veroboard-tasks" } } });
+          chime = true;
+        }
+        if (chime && VIEW.decisionSound === true) playSound("blocked");
+        this.taskSeen = seen;
+        this.tasks = tasks;
+        this.tasksLoaded = true;
+        // Yours to do, and done ones you haven't looked at (archived) yet.
+        const count = open.filter(d => d.owner === "you").length + tasks.filter(d => !open.includes(d) && !d.archived).length;
+        if (shared("veroboard.taskCount") !== count) setShared("veroboard.taskCount", count);
+        if (JSON.stringify(shared("veroboard.taskCounts")) !== JSON.stringify(counts)) setShared("veroboard.taskCounts", counts);
+      } while (this.tasksAgain);
+    } catch (e) { console.log(`Tasks: ${e.message ?? e}`); }
+    finally { this.tasksLoading = false; }
+  }
   async reload() {
     const subs = {};
     const sessions = {};
@@ -349,6 +406,7 @@ export default class Board extends View {
       flash: VIEW.glow && flashT >= 0 && flashT < 1 ? flashT : null,
       laneTime, why,
       decisions: this.decisions.filter(d => d.terminal === a.address && d.waiting === "you").length,
+      tasks: Number((shared("veroboard.taskCounts") ?? {})[a.address]) || 0,
       launched: (session?.launched ?? []).filter(live).length,
       // The agent that opened it, while that one runs (the Opened by badge; off by default).
       ...(() => { const p = this.parentOf(a.address); return p && live(p) ? { openedBy: p, openedByName: agents().find(x => x.address === p)?.tab_name ?? "" } : {}; })(),
@@ -374,9 +432,13 @@ export default class Board extends View {
         const mine = this.decisions.filter(d => d.terminal === a.address)
           .sort((x, y) => Number(x.waiting !== "you") - Number(y.waiting !== "you") || x.at - y.at)
           .map(d => ({ key: JSON.stringify([d.terminal, d.id]), title: d.title, waiting: d.waiting === "you" }));
+        // Its open tasks, doing first (the Tasklist; user, 2026-12-08).
+        const order = { doing: 0, waiting: 1, todo: 2 };
+        const tasks = this.tasks.filter(d => d.owner === "agent" && d.agent?.terminal === a.address && d.status in order)
+          .sort((x, y) => order[x.status] - order[y.status] || x.at - y.at).map(d => ({ id: d.id, title: d.title, status: d.status }));
         openOverlay({ mod: "veroboard-menu", kind: "popup", width: 240,
-          height: ((state.key === "blocked" ? 3 : 2) + mine.length) * 31 + (mine.length ? 9 : 0) + 10,
-          props: { terminal: a.address, blocked: state.key === "blocked", decisions: mine } });
+          height: ((state.key === "blocked" ? 3 : 2) + mine.length + tasks.length) * 31 + (mine.length ? 9 : 0) + (tasks.length ? 9 : 0) + 10,
+          props: { terminal: a.address, blocked: state.key === "blocked", decisions: mine, tasks } });
       },
     });
   }
@@ -933,6 +995,13 @@ export default class Board extends View {
         try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
         openOverlay({ mod: "veroboard-decisions", kind: "dialog",
           width: vp ? Math.round(vp.width * 0.75) : 852, height: vp ? Math.round(vp.height * 0.75) : 760 });
+      }),
+      // The Tasklist (mods/veroboard-tasks; user, 2026-12-08): opened like Decisions, 75% of the window each way.
+      tasks: tasksButton(t, Number(shared("veroboard.taskCount")) || 0).on_click(() => {
+        let vp = null;
+        try { vp = globalThis.window.viewport_size(); } catch (_) { /* not drawn yet */ }
+        openOverlay({ mod: "veroboard-tasks", kind: "dialog",
+          width: vp ? Math.round(vp.width * 0.75) : 980, height: vp ? Math.round(vp.height * 0.75) : 760 });
       }),
       // The notification list (mods/veroboard-toast, opened as a popup at the pointer). It follows the board's space
       // (user, 2026-11-18): with one space selected, the bell counts and the list shows that space's notifications

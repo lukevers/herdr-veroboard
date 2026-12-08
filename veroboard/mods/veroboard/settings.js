@@ -19,7 +19,7 @@ import { theme, exec, home, appHome, readTextFile, writeTextFile, props, closeOv
 import { agentRoot, claudeStatus, claudeConnect, claudeDisconnect, codexStatus, codexConnect, codexDisconnect, codexHooksOn, codexHooksEnable } from "./agents.js";
 import { TOAST_PLACES, CARD_ITEMS, ROW_KINDS, cardLayout, renderCard, TOP_ITEMS, topLayout, topItems, badge, WAITING } from "./card.js";
 import { cablePalette, cableLayers, cableDash, paintAt } from "./cables.js";
-import { hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar, bellButton, decisionsButton, searchButton, statPill, word } from "./topbar.js";
+import { hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar, bellButton, decisionsButton, tasksButton, searchButton, statPill, word } from "./topbar.js";
 
 const ELSEWHERE = "#f2bc78"; // the board's marigold: waits on another agent or a person
 const MONO = "JetBrains Mono";
@@ -51,7 +51,7 @@ const SKELETON = {
   blocked: { asks: [], notAsks: [], nothingForYou: [], todoLabels: [], patterns: { asks: [], notAsks: [] }, disable: [] },
 };
 // The board's display settings: [key, label, help, kind, slider options]. Fallbacks match the package defaults.
-const VIEW_DEFAULTS = { cables: true, cablesThroughCards: 5, contextRamp: [50, 85], stuckTask: 15, stuckShell: 15, stuckMonitor: 30, waitTask: true, waitShell: true, waitMonitor: true, waitHelper: true, decisionBlocks: true, decisionToast: true, decisionSound: false, decisionOrder: "oldest", decisionDiffOpen: true, glow: true, greyWhenSeen: true, doneTimer: true, activeRing: true, toastPlace: "top-right", toastArea: "board", noticeRead: "visit", cableColors: "rainbow" };
+const VIEW_DEFAULTS = { cables: true, cablesThroughCards: 5, contextRamp: [50, 85], stuckTask: 15, stuckShell: 15, stuckMonitor: 30, waitTask: true, waitShell: true, waitMonitor: true, waitHelper: true, decisionBlocks: true, decisionToast: true, decisionSound: false, decisionOrder: "oldest", decisionDiffOpen: true, taskToast: true, glow: true, greyWhenSeen: true, doneTimer: true, activeRing: true, toastPlace: "top-right", toastArea: "board", noticeRead: "visit", cableColors: "rainbow" };
 // Each group says which tab shows it (user, 2026-11-17: what's about a card goes on the Card tab, under its layout).
 // A group whose settings belong together ({ tight: true }) has no lines between its rows (user, 2026-11-18); Look is tight
 // too: four switches of one kind. Sections are always set apart.
@@ -99,6 +99,10 @@ const DISPLAY = [
     ["decisionOrder", "Tab order", "Decisions waiting on you come first either way; this orders them by when they were asked.", "choice", { choices: [["oldest", "Oldest first"], ["newest", "Newest first"]] }],
     ["decisionDiffOpen", "Show changes open", "When an agent proposes new text for something that exists (a PR body, a ticket), show the changes to the current text open. Off folds them behind ▾.", "switch"],
   ]],
+  // The Tasklist (the ✓ in the top bar; user, 2026-12-08): it shares this tab, as its sibling.
+  ["Tasklist", "decisions", [
+    ["taskToast", "Notify", "A notification when an agent files a task for you, replies on a task, or finishes or drops one. The Sound switch above plays for these too.", "switch"],
+  ]],
 ];
 const mixHex = (a, b, f) => {
   if (![a, b].every((c) => /^#[0-9a-fA-F]{6}/.test(c))) return f < 0.5 ? a : b;
@@ -114,7 +118,7 @@ const TABS = [
   { key: "display", label: "Board" },
   { key: "card", label: "Card" },
   { key: "notices", label: "Notifications" },
-  { key: "decisions", label: "Decisions" },
+  { key: "decisions", label: "Decisions & tasks" },
   { key: "agents", label: "Agents" },
   { key: "people", label: "People", items: [
     { key: ["people", "names"], label: "People", placeholder: "Add a name, then Enter",
@@ -510,6 +514,7 @@ export class SettingsPanel {
     return {
       address: "t42", program, name: "fix-login-flow", color: t.blocked, shown: false, flash: null,
       decisions: 1,
+      tasks: 3,
       laneTime: { text: "12m", color: t.working },
       why: { icon: "mods/veroboard/icons/clock.svg", label: "You 4m", color: t.blocked },
       launched: 3, openedBy: "t22", openedByName: "release-plan", folder: "myapp", branch: { name: "feature/login-fix", worktree: true, state: null },
@@ -611,6 +616,7 @@ export class SettingsPanel {
       gear: gearButton(t),
       bell: bellButton(t, 2),
       decisions: decisionsButton(t, 1),
+      tasks: tasksButton(t, 2),
       filter: searchButton(t),
     };
   }
