@@ -359,7 +359,8 @@ agent finishes or asks for attention. The scripts live in the board mod's folder
 session log. It only writes for a Herdr terminal that runs Codex in the session's folder, so Codex run by another agent
 never touches that agent's card. For Antigravity (`agy`), `adapters/antigravity/hook.js` does the same from agy's hooks
 and transcript; its hooks run without your shell's PATH, so they start Node through `core/node.sh`, which finds it.
-Hooks from an agy sub-agent are skipped, so a sub-agent never overwrites its parent's card.
+Hooks from an agy sub-agent, or from an agy another agent ran in its own terminal (`agy -p` from Claude's shell), are
+skipped: only the agy a terminal runs writes to that terminal's card and tasks.
 
 ### Launch guard
 

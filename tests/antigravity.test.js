@@ -10,14 +10,27 @@ const hook = path.join(agent, 'adapters', 'antigravity', 'hook.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'veroboard-agy-'));
 let home, failed = 0;
 
+// A fake agy (a shell under that name) to run hooks under, and a fake hc whose `get` says the terminal's foreground
+// program is that agy (HC_TEST_FG=own: the hook's grandparent, as hook → agy) or something else (other).
+const fake = path.join(tmp, 'bin');
+fs.mkdirSync(fake);
+fs.symlinkSync('/bin/sh', path.join(fake, 'agy'));
+fs.writeFileSync(path.join(fake, 'hc'), `#!${process.execPath}
+const { execFileSync } = require('child_process');
+if (process.argv[2] !== 'get') process.exit(1);
+const grand = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)], { encoding: 'utf8' }).trim());
+process.stdout.write(JSON.stringify({ foreground: { pid: process.env.HC_TEST_FG === 'own' ? grand : 1 }, status: { app: 'antigravity' } }));
+`, { mode: 0o755 });
+
 function test(name, fn) {
   home = fs.mkdtempSync(path.join(tmp, 'home-'));
   try { fn(); console.log(`ok   ${name}`); }
   catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.stack.split('\n').slice(0, 3).join('\n     ')}`); }
 }
-const run = (script, args, input, env = {}) => spawnSync(process.execPath, [script, ...args], {
+// Runs a hook as agy would (agy → sh -c → node <script>), by default as the terminal's own agy.
+const run = (script, args, input, env = {}) => spawnSync(path.join(fake, 'agy'), ['-c', `"${process.execPath}" "$0" "$@"; true`, script, ...args], {
   input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8',
-  env: { PATH: process.env.PATH, HOME: home, HC_TERMINAL_ID: 't7', ...env },
+  env: { PATH: `${fake}:${process.env.PATH}`, HOME: home, HC_TERMINAL_ID: 't7', HC_TEST_FG: 'own', ...env },
 });
 const facts = () => JSON.parse(fs.readFileSync(path.join(home, '.config/veroboard/state/sessions/t7.json'), 'utf8'));
 const exists = (rel) => fs.existsSync(path.join(home, '.config/veroboard/state', rel));
@@ -77,6 +90,21 @@ test('PostToolUse records the terminals a herdr-app launch opened, and keeps the
   assert.deepStrictEqual(facts().launched, []);
 });
 
+test('an agy another agent ran in the terminal (agy -p from Claude\'s shell) leaves its card, tasks and rules alone', () => {
+  const other = { HC_TEST_FG: 'other' };
+  run(hook, [], base({ hookEventName: 'Stop', transcriptPath: transcript(STEPS) }), other);
+  assert.ok(!exists('sessions/t7.json'));
+  assert.ok(!exists('pings/t7.json'));
+  const ctx = path.join(agent, 'core', 'decisions-context.js');
+  assert.strictEqual(run(ctx, ['antigravity'], base({ hookEventName: 'SessionStart' }), other).stdout, '');
+  assert.ok(!exists('task-sessions/t7'));
+  // Without agy above it at all (a hook run some other way), the same.
+  const r = spawnSync(process.execPath, [hook], { input: JSON.stringify(base({ hookEventName: 'Stop' })), encoding: 'utf8',
+    env: { PATH: `${fake}:${process.env.PATH}`, HOME: home, HC_TERMINAL_ID: 't7', HC_TEST_FG: 'own' } });
+  assert.strictEqual(r.stdout.trim(), '{}');
+  assert.ok(!exists('sessions/t7.json'));
+});
+
 test('outside Herdr, or with garbage input, it writes nothing and still prints {}', () => {
   const r = run(hook, [], base({ hookEventName: 'Stop' }), { HC_TERMINAL_ID: '' });
   assert.strictEqual(r.stdout.trim(), '{}');
@@ -90,6 +118,7 @@ test('the decision rules arrive as an injected system message, not in a sub-agen
   const out = JSON.parse(r.stdout);
   assert.deepStrictEqual(Object.keys(out), ['injectSteps']);
   assert.match(out.injectSteps[0].systemMessage.systemMessage, /decide\.js add/);
+  assert.strictEqual(fs.readFileSync(path.join(home, '.config/veroboard/state/task-sessions/t7'), 'utf8').trim(), 'c1');
   assert.strictEqual(run(ctx, ['antigravity'], base({ hookEventName: 'SessionStart', conversationId: 'c2' })).stdout, '');
 });
 

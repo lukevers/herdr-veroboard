@@ -6,7 +6,8 @@
 // Runs on SessionStart, PreInvocation (the first model call of a turn only), PostToolUse and Stop.
 //
 // What agy gives (checked against agy 1.5.27, 2026-12-09):
-// - Hooks run with the terminal's environment, so HC_TERMINAL_ID names the card: no lookup, unlike Codex.
+// - Hooks run with the terminal's environment, so HC_TERMINAL_ID names the card; own.js checks that this agy is the
+//   terminal's own program, not one another agent ran there (it inherits HC_TERMINAL_ID too).
 // - Input is camelCase JSON: hookEventName, conversationId, rootConversationId (differs inside a sub-agent, whose hooks
 //   also fire in this terminal: skipped, so a sub-agent never overwrites its parent's card), cwd, modelName
 //   ("gemini-4-hydrogen-high": model, then effort), transcriptPath, invocationNum (PreInvocation), toolCall and result
@@ -28,7 +29,8 @@ function main() {
   const event = input.hookEventName;
   if (input.rootConversationId && input.conversationId && input.rootConversationId !== input.conversationId) return;
   if (event === 'PreInvocation' && input.invocationNum !== 0) return;
-  const id = process.env.HC_TERMINAL_ID;
+  // Only for the agy the terminal runs, not one another agent started there (own.js).
+  const id = require('./own.js').ownTerminal();
   if (!session.validId(id)) return;
 
   let rules;

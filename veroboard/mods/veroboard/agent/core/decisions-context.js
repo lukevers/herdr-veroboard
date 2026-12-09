@@ -21,6 +21,9 @@ function main() {
   // Antigravity runs this inside its sub-agents too (their conversationId differs from rootConversationId): only the
   // session you talk to gets the rules.
   if (agy && input.rootConversationId && input.conversationId !== input.rootConversationId) return;
+  // Nor an agy another agent started in its terminal (`agy -p` from Claude's shell): it isn't that terminal's agent,
+  // and adopting would point the terminal's tasks at its conversation.
+  if (agy && !require('../adapters/antigravity/own.js').ownTerminal()) return;
   const home = os.homedir();
   // ~/… when it's under your home: shorter in the context, the same on every machine with the default Herdr home.
   const shown = (file) => (file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file);
