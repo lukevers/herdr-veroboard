@@ -16,7 +16,7 @@
 import { div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, exec, home, appHome, readTextFile, writeTextFile, props, closeOverlay, agents, spaces, shared, setShared, knownAgents, run } from "herdr";
-import { agentRoot, claudeStatus, claudeConnect, claudeDisconnect, codexStatus, codexConnect, codexDisconnect, codexHooksOn, codexHooksEnable } from "./agents.js";
+import { agentRoot, claudeStatus, claudeConnect, claudeDisconnect, codexStatus, codexConnect, codexDisconnect, codexHooksOn, codexHooksEnable, agyStatus, agyConnect, agyDisconnect } from "./agents.js";
 import { TOAST_PLACES, CARD_ITEMS, ROW_KINDS, cardLayout, renderCard, TOP_ITEMS, topLayout, topItems, badge, WAITING } from "./card.js";
 import { cablePalette, cableLayers, cableDash, paintAt } from "./cables.js";
 import { hint, pie, chip, newSpaceButton, gearButton, dividerLine, renderTopBar, bellButton, decisionsButton, tasksButton, searchButton, statPill, word } from "./topbar.js";
@@ -848,23 +848,23 @@ export class SettingsPanel {
 
   select(tab, cx) { this.tab = tab; remember(tab); if (tab === "agents") this.loadAgents(cx); cx.notify(); }
 
-  // ---------- Agents: connect Claude Code and Codex (agents.js; user, 2026-11-18) ----------
+  // ---------- Agents: connect Claude Code, Codex and Antigravity (agents.js; user, 2026-11-18, 2026-12-09) ----------
   // Their config files as they are now, whether each program is installed, and the change waiting for Apply.
   agentFiles() {
     const h = home();
-    return { claude: `${h}/.claude/settings.json`, codex: `${h}/.codex/hooks.json`, codexToml: `${h}/.codex/config.toml` };
+    return { claude: `${h}/.claude/settings.json`, codex: `${h}/.codex/hooks.json`, codexToml: `${h}/.codex/config.toml`, antigravity: `${h}/.gemini/config/hooks.json` };
   }
   loadAgents(cx) {
     cx.spawn(async (cx) => {
       const f = this.agentFiles(), read = async (p) => { try { return await readTextFile(p); } catch { return null; } };
-      const [claude, codex, codexToml] = await Promise.all([read(f.claude), read(f.codex), read(f.codexToml)]);
+      const [claude, codex, codexToml, antigravity] = await Promise.all([read(f.claude), read(f.codex), read(f.codexToml), read(f.antigravity)]);
       let installed = {}, runs = {};
       try {
         const known = await knownAgents();
         installed = Object.fromEntries(known.map((a) => [a.key, Boolean(a.installed)]));
         runs = Object.fromEntries(known.filter((a) => a.installed && Array.isArray(a.run) && a.run.length).map((a) => [a.key, a.run]));
       } catch { /* unknown */ }
-      this.agentsNow = { claude, codex, codexToml, installed, runs };
+      this.agentsNow = { claude, codex, codexToml, antigravity, installed, runs };
       cx.notify();
     });
   }
@@ -875,6 +875,9 @@ export class SettingsPanel {
       if (agent === "claude") {
         const r = action === "disconnect" ? claudeDisconnect(now.claude) : claudeConnect(now.claude, root);
         this.pending = { agent, action, writes: [{ path: f.claude, before: now.claude, after: r.text }], changes: r.changes };
+      } else if (agent === "antigravity") {
+        const r = action === "disconnect" ? agyDisconnect(now.antigravity) : agyConnect(now.antigravity, root);
+        this.pending = { agent, action, writes: [{ path: f.antigravity, before: now.antigravity, after: r.text }], changes: r.changes };
       } else {
         const r = action === "disconnect" ? codexDisconnect(now.codex) : codexConnect(now.codex, root);
         const writes = [{ path: f.codex, before: now.codex, after: r.text }], changes = [...r.changes];
@@ -884,7 +887,7 @@ export class SettingsPanel {
         }
         this.pending = { agent, action, writes, changes };
       }
-    } catch (e) { this.pending = null; this.status = `Can't read ${agent === "claude" ? f.claude : f.codex}: ${e?.message ?? e}. Fix it by hand first.`; }
+    } catch (e) { this.pending = null; this.status = `Can't read ${f[agent] ?? f.codex}: ${e?.message ?? e}. Fix it by hand first.`; }
     cx.notify();
   }
   applyPending(cx) {
@@ -912,8 +915,8 @@ export class SettingsPanel {
   // (user, 2026-11-18). A new tab with Claude Code (else Codex), told to fix only the syntax, back the file up first and
   // show the fix before saving; the dialog closes so you see it.
   askToFix(file, error) {
-    const runs = this.agentsNow?.runs ?? {}, argv = runs.claude ?? runs.codex;
-    if (!argv) { this.status = "No agent to ask: install Claude Code or Codex, or fix the file by hand."; return; }
+    const runs = this.agentsNow?.runs ?? {}, argv = runs.claude ?? runs.codex ?? runs.antigravity;
+    if (!argv) { this.status = "No agent to ask: install Claude Code, Codex or Antigravity, or fix the file by hand."; return; }
     const tilde = file.replace(home(), "~");
     const task = `${tilde} isn't valid JSON (the parser says: ${error}), so Veroboard can't connect this agent to its board. `
       + `Fix only what makes it invalid, so it parses as JSON again, and keep every setting in it as it is: don't add, remove or reorder anything else. `
@@ -984,6 +987,8 @@ export class SettingsPanel {
       card("codex", "Codex", "Seven hooks. Codex runs hooks only when they're switched on in its config.toml; connecting does that too.",
         f.codex, safe(codexStatus, now.codex),
         now.codex && !codexHooksOn(now.codexToml) ? "Hooks are switched off in ~/.codex/config.toml: Connect switches them on." : "Codex loads hooks when a session starts, and asks you once to trust new ones."),
+      card("antigravity", "Antigravity", "Seven hooks, in a block of their own named veroboard, beside any hooks of yours. No sub-agent rows yet.",
+        f.antigravity, safe(agyStatus, now.antigravity), "Antigravity loads hooks when a session starts: restart running agy sessions to pick them up."),
     ]);
   }
 

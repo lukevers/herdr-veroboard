@@ -76,6 +76,6 @@ cat <<'EOF'
 
 Next:
   1. Switch to the board: ctrl-shift-l (cycles layouts), or herdr-app do layout.switch --name veroboard
-  2. Connect your agents: the gear (top left of the board) → Agents → Connect, for Claude Code and/or Codex.
+  2. Connect your agents: the gear (top left of the board) → Agents → Connect, for Claude Code, Codex and/or Antigravity.
      It shows what it will add to their settings before it does.
 EOF

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// SessionStart hook for Claude Code and Codex (Veroboard settings → Agents → Connect; user, 2026-11-20): adds the
+// SessionStart hook for Claude Code, Codex and Antigravity (Veroboard settings → Agents → Connect; user, 2026-11-20): adds the
 // decision rules (decisions.md) and the task rules (tasks.md, user, 2026-12-08) to the session's context, so every agent
 // in Herdr queues decisions with decide.js and tracks its work with task.js instead of in prose. Inside Herdr only
 // (HC_TERMINAL_ID set); elsewhere it prints nothing.
@@ -17,6 +17,10 @@ function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, 'utf8')) || {}; } catch (_) {}
   if (!process.env.HC_TERMINAL_ID) return;
+  const agy = process.argv[2] === 'antigravity';
+  // Antigravity runs this inside its sub-agents too (their conversationId differs from rootConversationId): only the
+  // session you talk to gets the rules.
+  if (agy && input.rootConversationId && input.conversationId !== input.rootConversationId) return;
   const home = os.homedir();
   // ~/… when it's under your home: shorter in the context, the same on every machine with the default Herdr home.
   const shown = (file) => (file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file);
@@ -28,12 +32,15 @@ function main() {
     try { return execFileSync(process.execPath, [path.join(__dirname, 'task.js'), ...args], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
     catch (_) { return ''; }
   };
-  if (typeof input.session_id === 'string' && input.session_id) task('adopt', '--session', input.session_id);
+  const sessionId = agy ? input.rootConversationId || input.conversationId : input.session_id;
+  if (typeof sessionId === 'string' && sessionId) task('adopt', '--session', sessionId);
   const open = task('context');
   const parts = [rules('decisions.md', 'decide', 'decide.js'), rules('tasks.md', 'task', 'task.js'),
     open ? `## Your open tasks (from the Tasklist)\n\n${open}` : ''].filter(Boolean);
   if (!parts.length) return;
-  // Both agents read the same shape: hookSpecificOutput.additionalContext for SessionStart.
-  // The argument (claude | codex) only labels the hook line in each agent's config.
+  // Antigravity takes context as an injected system message (its output is parsed strictly: exactly this shape).
+  if (agy) { process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: parts.join('\n\n') } }] }) + '\n'); return; }
+  // Claude Code and Codex read the same shape: hookSpecificOutput.additionalContext for SessionStart.
+  // There the argument (claude | codex) only labels the hook line in each agent's config.
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: parts.join('\n\n') } }) + '\n');
 }

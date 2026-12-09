@@ -1,4 +1,4 @@
-// Connecting Claude Code and Codex to the board (veroboard/mods/veroboard/agents.js), run on its own:
+// Connecting Claude Code, Codex and Antigravity to the board (veroboard/mods/veroboard/agents.js), run on its own:
 // node tests/agents.test.js. Pure functions on file text: nothing here reads or writes a real config.
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const src = fs.readFileSync(path.join(__dirname, '..', 'veroboard', 'mods', 'veroboard', 'agents.js'), 'utf8');
@@ -118,6 +118,38 @@ test('Codex: hooks switched on in config.toml, kept as they are when they alread
   assert.strictEqual(m.codexHooksEnable(''), '[features]\nhooks = true\n');
   const on = '[features]\nhooks = true\n';
   assert.strictEqual(m.codexHooksEnable(on), on);
+});
+
+// Antigravity: named blocks in ~/.gemini/config/hooks.json; the board's lines in a block of their own (user, 2026-12-09).
+const lint = { PostToolUse: [{ matcher: 'run_command', hooks: [{ command: './lint.sh' }] }] };
+test('Antigravity: connect adds a veroboard block beside yours, and runs Node through node.sh', () => {
+  const mine = JSON.stringify({ lint });
+  assert.strictEqual(m.agyStatus(mine, ROOT).state, 'off');
+  const r = m.agyConnect(mine, ROOT), s = JSON.parse(r.text);
+  assert.deepStrictEqual(s.lint, lint);
+  assert.strictEqual(m.agyStatus(r.text, ROOT).state, 'connected');
+  assert.deepStrictEqual(Object.keys(s.veroboard), ['SessionStart', 'PreInvocation', 'PostToolUse', 'Stop', 'PreToolUse']);
+  assert.strictEqual(s.veroboard.SessionStart[0].command, `sh ${ROOT}/core/node.sh ${ROOT}/core/decisions-context.js antigravity`);
+  assert.strictEqual(s.veroboard.Stop[0].command, `sh ${ROOT}/core/node.sh ${ROOT}/adapters/antigravity/hook.js`);
+  assert.deepStrictEqual(s.veroboard.PreToolUse, [{ matcher: 'run_command', hooks: [{ type: 'command', command: `sh ${ROOT}/core/launch-guard.sh antigravity`, timeout: 5 }] }]);
+  assert.deepStrictEqual(m.agyConnect(r.text, ROOT).changes, []);
+});
+test('Antigravity: an older copy is Update, switched off is not connected, a pasted line elsewhere moves in', () => {
+  const now = m.agyConnect('', ROOT).text;
+  const old = now.replaceAll(ROOT, OLD);
+  assert.strictEqual(m.agyStatus(old, ROOT).state, 'old');
+  assert.strictEqual(JSON.parse(m.agyConnect(old, ROOT).text).veroboard.Stop[0].command.includes(ROOT), true);
+  const off = JSON.parse(now); off.veroboard.enabled = false;
+  assert.strictEqual(m.agyStatus(JSON.stringify(off), ROOT).state, 'off');
+  const pasted = JSON.stringify({ mine: { Stop: [{ command: `node ${OLD}/adapters/antigravity/hook.js` }, { command: 'say done' }] } });
+  const s = JSON.parse(m.agyConnect(pasted, ROOT).text);
+  assert.deepStrictEqual(s.mine, { Stop: [{ command: 'say done' }] });
+  assert.ok(s.veroboard);
+});
+test('Antigravity: disconnect takes only the board\'s lines out', () => {
+  const r = m.agyDisconnect(m.agyConnect(JSON.stringify({ lint }), ROOT).text);
+  assert.deepStrictEqual(JSON.parse(r.text), { lint });
+  assert.deepStrictEqual(m.agyDisconnect(JSON.stringify({ lint })).changes, []);
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

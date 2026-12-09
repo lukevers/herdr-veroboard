@@ -19,7 +19,7 @@ function hasSpace(segment) {
 }
 
 function ownTerminal(mode, input) {
-  if (mode === 'claude') return process.env.HC_TERMINAL_ID;
+  if (mode === 'claude' || mode === 'antigravity') return process.env.HC_TERMINAL_ID;
   if (mode === 'codex') return require('../adapters/codex/terminal.js').codexTerminal(input) || process.env.HC_TERMINAL_ID;
 }
 
@@ -40,7 +40,8 @@ function ownSpace(terminal) {
 
 function main() {
   const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-  let toolInput = input.tool_input;
+  // Antigravity: toolCall.args.CommandLine (run_command); Claude Code and Codex: tool_input.command.
+  let toolInput = input.toolCall ? { command: input.toolCall.args && input.toolCall.args.CommandLine } : input.tool_input;
   if (typeof toolInput === 'string') toolInput = JSON.parse(toolInput);
   const command = toolInput && (toolInput.command || toolInput.cmd);
   if (typeof command !== 'string') return;
@@ -57,6 +58,10 @@ function main() {
 
   const space = ownSpace(ownTerminal(process.argv[2], input));
   if (!space) return;
-  process.stderr.write(`tab.new without a space opens in the space the person is viewing, not yours. Rerun it with "space": "${space.id}" in the JSON (or --space ${space.id}) to open it in your space${space.name ? `, "${space.name}"` : ''}. If the person asked for another space, pass that space's id instead.\n`);
+  const reason = `tab.new without a space opens in the space the person is viewing, not yours. Rerun it with "space": "${space.id}" in the JSON (or --space ${space.id}) to open it in your space${space.name ? `, "${space.name}"` : ''}. If the person asked for another space, pass that space's id instead.`;
+  // Antigravity blocks on {"decision":"deny"} with exit 0 (a failing hook fails open); the others on exit 2 + stderr.
+  // A pass prints nothing: to Antigravity an empty answer is no opinion, while "{}" would deny the call.
+  if (process.argv[2] === 'antigravity') { process.stdout.write(JSON.stringify({ decision: 'deny', reason }) + '\n'); return; }
+  process.stderr.write(`${reason}\n`);
   process.exitCode = 2;
 }

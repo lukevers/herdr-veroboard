@@ -9,11 +9,13 @@
 
 const SCRIPTS = {
   tap: "adapters/claude/tap.js", subagents: "adapters/claude/subagents.js", ping: "adapters/claude/ping.sh",
-  guard: "core/launch-guard.sh", codex: "adapters/codex/hook.js",
+  guard: "core/launch-guard.sh", codex: "adapters/codex/hook.js", antigravity: "adapters/antigravity/hook.js",
   // The decision rules, added to every Herdr session's context at its start (user, 2026-11-20).
   decisions: "core/decisions-context.js",
   // Tasks the person gives an agent quietly from the Tasklist, delivered with its next prompt (user, 2026-12-08).
   inbox: "core/tasks-inbox.js",
+  // Finds Node for agents whose hooks run without your shell's PATH (Antigravity; user, 2026-12-09).
+  node: "core/node.sh",
 };
 const ours = (cmd, script) => typeof cmd === "string" && cmd.includes(script) && /veroboard\//.test(cmd);
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -22,7 +24,7 @@ const pathRe = (script) => new RegExp(`\\S*veroboard\\/\\S*?${esc(script)}`);
 // The command with our script's path pointed at `root`, the rest as it was (a hook may run more after it: a sound).
 const repoint = (cmd, script, root) => cmd.replace(pathRe(script), `${root}/${script}`);
 // The command without our part (the program that runs our script, its argument, and a ; or && after it), or "".
-const strip = (cmd, script) => cmd.replace(new RegExp(`(?:node|sh|bash)?\\s*${pathRe(script).source}(?:\\s+(?:claude|codex|--))?\\s*(?:;|&&)?\\s*`), "").trim().replace(/^(?:;|&&)\s*/, "").trim();
+const strip = (cmd, script) => cmd.replace(new RegExp(`(?:node|sh|bash)?\\s*${pathRe(script).source}(?:\\s+(?:claude|codex|antigravity|--))?\\s*(?:;|&&)?\\s*`), "").trim().replace(/^(?:;|&&)\s*/, "").trim();
 const current = (cmd, root) => typeof cmd === "string" && cmd.includes(`${root}/`);
 // One piece's state: "missing", "current" (runs this mod's copy), "old" (runs another copy, the old install's), or
 // "foreign" (the slot holds someone else's command: a status line of your own is kept, wrapped; see claudeConnect).
@@ -213,6 +215,89 @@ const codexHooksEnable = (toml) => {
   return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${text ? "\n" : ""}[features]\nhooks = true\n`;
 };
 
+// ---------- Antigravity CLI (agy): ~/.gemini/config/hooks.json (user, 2026-12-09) ----------
+// Its hooks file holds named blocks ({ "<name>": { enabled?, Event: [...] } }): SessionStart, PreInvocation, Stop take
+// handlers directly, PreToolUse and PostToolUse take { matcher, hooks } groups. The board's lines live in one block of
+// its own, "veroboard": Connect writes it whole, Disconnect deletes it, and neither touches the other blocks (except to
+// take out a board line found in one, from a copy pasted by hand). Agy loads the file when a session starts.
+// [event, script, matcher (grouped events), label]
+const AGY_HOOKS = [
+  ["SessionStart", "decisions", undefined, "Decision and task rules"],
+  ["SessionStart", "antigravity"],
+  ["PreInvocation", "inbox", undefined, "Quiet tasks"],
+  ["PreInvocation", "antigravity"],
+  ["PostToolUse", "antigravity", "run_command"],
+  ["Stop", "antigravity"],
+  ["PreToolUse", "guard", "run_command", "Launch guard"],
+];
+const AGY_BLOCK = "veroboard";
+// Node through core/node.sh: agy's hook shell doesn't have your shell's PATH (nvm, mise), so a bare "node" can fail.
+const agyNode = (root, script) => `sh ${root}/${SCRIPTS.node} ${root}/${script}`;
+const agyCommands = (root) => ({ antigravity: agyNode(root, SCRIPTS.antigravity), guard: `sh ${root}/${SCRIPTS.guard} antigravity`,
+  decisions: `${agyNode(root, SCRIPTS.decisions)} antigravity`, inbox: `${agyNode(root, SCRIPTS.inbox)} antigravity` });
+// Every handler in a named block, with its event: flat handlers and grouped ones alike.
+const agyHandlers = (block) => Object.entries(block && typeof block === "object" ? block : {})
+  .filter(([, v]) => Array.isArray(v))
+  .flatMap(([event, list]) => list.flatMap((x) => (Array.isArray(x?.hooks) ? x.hooks : [x]).map((h) => ({ event, command: h?.command }))));
+const agyBlock = (root) => {
+  const c = agyCommands(root), block = {};
+  for (const [event, script, matcher] of AGY_HOOKS) {
+    const handler = { type: "command", command: c[script], timeout: 5 };
+    (block[event] ??= []).push(matcher ? { matcher, hooks: [handler] } : handler);
+  }
+  return block;
+};
+const agyStatus = (text, root) => {
+  const s = parse(text), block = s[AGY_BLOCK];
+  // Switched off in agy (/hooks, or "enabled": false): its lines are there but don't run.
+  const off = block && block.enabled === false;
+  const all = Object.values(s).flatMap((b) => agyHandlers(b));
+  return summarize(AGY_HOOKS.map(([event, script, , label]) => {
+    const mine = all.filter((h) => h.event === event && ours(h.command, SCRIPTS[script]));
+    const state = off || !mine.length ? "missing" : mine.some((h) => current(h.command, root)) ? "current" : "old";
+    return { key: `${event}:${script}`, label: label ?? `${event} hook`, state };
+  }));
+};
+// Takes the board's lines out of every block but its own; returns the blocks touched (a block left empty goes).
+const agyStrip = (s) => {
+  const touched = [];
+  for (const [name, block] of Object.entries(s)) {
+    if (name === AGY_BLOCK || !block || typeof block !== "object" || Array.isArray(block)) continue;
+    const scripts = Object.values(SCRIPTS);
+    const keep = (h) => !scripts.some((x) => ours(h?.command, x));
+    let hit = false;
+    for (const [event, list] of Object.entries(block)) {
+      if (!Array.isArray(list)) continue;
+      const next = list.map((x) => Array.isArray(x?.hooks) ? { ...x, hooks: x.hooks.filter(keep) } : x)
+        .filter((x) => (Array.isArray(x?.hooks) ? x.hooks.length > 0 : keep(x)));
+      if (JSON.stringify(next) === JSON.stringify(list)) continue;
+      hit = true;
+      if (next.length) block[event] = next; else delete block[event];
+    }
+    if (!hit) continue;
+    touched.push(name);
+    if (!Object.keys(block).some((k) => Array.isArray(block[k]))) delete s[name];
+  }
+  return touched;
+};
+const agyConnect = (text, root) => {
+  const s = clone(parse(text)), changes = [];
+  for (const name of agyStrip(s)) changes.push(`${name}: took out a board line (it lives in "${AGY_BLOCK}" now)`);
+  const next = agyBlock(root), was = s[AGY_BLOCK];
+  if (JSON.stringify(was) !== JSON.stringify(next)) {
+    s[AGY_BLOCK] = next;
+    changes.push(!was ? `${AGY_BLOCK}: add the board's hooks (${AGY_HOOKS.map(([e]) => e).filter((e, i, l) => l.indexOf(e) === i).join(", ")})`
+      : was.enabled === false ? `${AGY_BLOCK}: switch the board's hooks back on, pointed at this copy` : `${AGY_BLOCK}: point the board's hooks at this copy`);
+  }
+  return { text: dump(s), changes };
+};
+const agyDisconnect = (text) => {
+  const s = clone(parse(text)), changes = [];
+  if (s[AGY_BLOCK]) { delete s[AGY_BLOCK]; changes.push(`${AGY_BLOCK}: removed the board's hooks`); }
+  for (const name of agyStrip(s)) changes.push(`${name}: removed a board line`);
+  return { text: dump(s), changes };
+};
+
 // All current: "connected"; any old and none missing: "old" (works, runs an older copy: Update); some there: "partial";
 // none: "off". A slot of yours we keep (foreign: your own sub-agent status line) doesn't count either way.
 const summarize = (pieces) => {
@@ -221,4 +306,4 @@ const summarize = (pieces) => {
   return { state, pieces };
 };
 
-export { SCRIPTS, agentRoot, claudeStatus, claudeConnect, claudeDisconnect, codexStatus, codexConnect, codexDisconnect, codexHooksOn, codexHooksEnable };
+export { SCRIPTS, agentRoot, claudeStatus, claudeConnect, claudeDisconnect, codexStatus, codexConnect, codexDisconnect, codexHooksOn, codexHooksEnable, agyStatus, agyConnect, agyDisconnect };

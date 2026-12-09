@@ -66,7 +66,7 @@ async function sync() {
   for (const p of panes()) {
     if (!p.terminal) continue;
     const cur = pick.get(p.tab);
-    const agent = (x) => x.app === "claude-code" || x.app === "codex";
+    const agent = (x) => x.app === "claude-code" || x.app === "codex" || x.app === "antigravity";
     if (!cur || (agent(p) && !agent(cur))) pick.set(p.tab, p);
   }
   for (const [id, p] of pick) {

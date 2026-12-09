@@ -1,6 +1,6 @@
 # Veroboard
 
-A Kanban board for your Claude Code and Codex agents, as a [Herdr](https://herdr.dev) layout.
+A Kanban board for your Claude Code, Codex and Antigravity agents, as a [Herdr](https://herdr.dev) layout.
 
 ![Veroboard](veroboard/preview.png)
 
@@ -19,15 +19,15 @@ A Kanban board for your Claude Code and Codex agents, as a [Herdr](https://herdr
 
 ## Install
 
-Needs Herdr with its Claude Code or Codex integration, Node 18+, and macOS.
+Needs Herdr with its Claude Code, Codex or Antigravity integration, Node 18+, and macOS.
 
 1. **Add the layout.** In Herdr, ask an agent: *"add herdr.dev/layouts/lukevers/veroboard"*. It copies the layout and
    its mods (the board's agent scripts come inside them) and adds the board's keys. Or, from a clone of this repo,
    run `./install.sh`, which does the same; it never overwrites your files or key bindings (`--force` moves yours aside).
 2. **Switch to it** with `ctrl-shift-l`.
-3. **Connect your agents.** Open the gear (top left of the board) → **Agents** → **Connect**, for Claude Code and/or
-   Codex. It shows what it will change before it does, and saves a copy of each file first. The next time Codex
-   starts, it asks you once to trust the new hooks.
+3. **Connect your agents.** Open the gear (top left of the board) → **Agents** → **Connect**, for Claude Code, Codex
+   and/or Antigravity. It shows what it will change before it does, and saves a copy of each file first. The next time
+   Codex starts, it asks you once to trust the new hooks. Antigravity picks them up when a session starts.
 
 What Connect adds. **Disconnect** takes out these and nothing else:
 
@@ -44,6 +44,10 @@ What Connect adds. **Disconnect** takes out these and nothing else:
 | | | `SessionStart` hook (Decision and task rules) | The [decision rules](#decisions) and [task rules](#tasklist), as for Claude Code. |
 | | | `UserPromptSubmit` hook (Quiet tasks) | [Quiet tasks](#tasklist), as for Claude Code. |
 | | `~/.codex/config.toml` | `hooks = true` under `[features]` | Codex runs hooks only with this on. Disconnect leaves it. |
+| Antigravity | `~/.gemini/config/hooks.json` | A `veroboard` block, beside your own: `SessionStart`, `PreInvocation`, `PostToolUse`, `Stop` hooks | Run `hook.js`, which records the agent's facts for its card. |
+| | | `SessionStart` hook (Decision and task rules) | The [decision rules](#decisions) and [task rules](#tasklist), as for Claude Code. |
+| | | `PreInvocation` hook (Quiet tasks) | [Quiet tasks](#tasklist), on the first model call of each turn (agy has no prompt hook). |
+| | | `PreToolUse` hook (`run_command`) | The [launch guard](#launch-guard), as for Claude Code. |
 
 The board shows every agent without step 3, but only its lane, name and folder: the model, context, why it's blocked,
 its sub-agents and the rest come from the connected scripts.
@@ -353,12 +357,14 @@ whether it's waiting on someone, in `~/.config/veroboard/state/sessions/`. The b
 agent finishes or asks for attention. The scripts live in the board mod's folder,
 `mods/veroboard/agent/` (`core/` the Blocked rules, `adapters/` one folder per agent). For Codex, `adapters/codex/hook.js` writes the same files from Codex's hooks and
 session log. It only writes for a Herdr terminal that runs Codex in the session's folder, so Codex run by another agent
-never touches that agent's card.
+never touches that agent's card. For Antigravity (`agy`), `adapters/antigravity/hook.js` does the same from agy's hooks
+and transcript; its hooks run without your shell's PATH, so they start Node through `core/node.sh`, which finds it.
+Hooks from an agy sub-agent are skipped, so a sub-agent never overwrites its parent's card.
 
 ### Launch guard
 
 Herdr opens a new tab in the space you're looking at. So when an agent opens a tab for another agent while you view a
-different space, the child lands there. The `PreToolUse` hook (`agent/core/launch-guard.sh`, for Claude and Codex) blocks a
+different space, the child lands there. The `PreToolUse` hook (`agent/core/launch-guard.sh`, for Claude, Codex and Antigravity) blocks a
 `herdr-app do tab.new` without a space and tells the agent its own space id; the agent retries with it. If you ask for
 another space, the agent passes that one. Every other command exits in under 5 ms, untouched.
 
@@ -366,6 +372,8 @@ another space, the agent passes that one. Every other command exits in under 5 m
 
 - Codex cards have no Waiting lane, background rows or sub-agent rows yet. A Codex card updates on its hooks (each
   prompt, tool call and stop), not continuously.
+- Antigravity cards have no Waiting lane, background rows or sub-agent rows yet, and update on hooks like Codex's.
+  Context is counted against a 1M window, the size of every model agy offers today.
 - Codex's sandbox blocks Herdr's socket, so a Codex agent asks you before each `herdr-app do` (opening tabs for
   other agents).
 - Other agents Herdr runs show up as basic cards: lane, name and folder.
@@ -386,7 +394,7 @@ First the gear → **Agents** → **Disconnect** for each agent. Then delete `~/
 
 ## Development
 
-`./export.sh` copies your live setup into this folder. Tests: `node tests/agents.test.js`, `node tests/rules.test.js`, `node tests/codex.test.js`, `node tests/guard.test.js`,
+`./export.sh` copies your live setup into this folder. Tests: `node tests/agents.test.js`, `node tests/rules.test.js`, `node tests/codex.test.js`, `node tests/antigravity.test.js`, `node tests/guard.test.js`,
 `node tests/topbar.test.js`, `node tests/rows.test.js`, `node tests/view.test.js` and `bash tests/install.test.sh`. The
 decision queue's own: `node veroboard/mods/veroboard/agent/tests/decide.test.cjs`,
 `node veroboard/mods/veroboard/agent/tests/decisions-context.test.cjs` and
