@@ -88,8 +88,7 @@
             "why",
             "launched",
             "address",
-            "decisions",
-            "tasks"
+            "decisions"
           ]
         },
         {
@@ -125,7 +124,6 @@
             "gear",
             "bell",
             "decisions",
-            "tasks",
             "filter",
             "divider",
             "spaces",

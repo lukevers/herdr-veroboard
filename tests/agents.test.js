@@ -24,17 +24,16 @@ test('the root: this mod\'s agent folder, as ~/… under your home', () => {
   assert.strictEqual(m.agentRoot('/Users/x/.config/herdr-app', '/Users/x'), ROOT);
   assert.strictEqual(m.agentRoot('/opt/herdr', '/Users/x'), '/opt/herdr/mods/veroboard/agent');
 });
-test('Claude, nothing yet: off; connecting adds all seven, and then it is connected', () => {
+test('Claude, nothing yet: off; connecting adds all six, and then it is connected', () => {
   assert.strictEqual(m.claudeStatus('', ROOT).state, 'off');
   const r = m.claudeConnect('{"model":"opus"}', ROOT);
-  assert.strictEqual(r.changes.length, 7);
+  assert.strictEqual(r.changes.length, 6);
   const s = JSON.parse(r.text);
   assert.strictEqual(s.model, 'opus');
   // The decision rules: a SessionStart hook that prints them for the session's context (2026-11-20).
   assert.strictEqual(s.hooks.SessionStart[0].hooks[0].command, `node ${ROOT}/core/decisions-context.js claude`);
-  assert.strictEqual(m.claudeStatus(r.text, ROOT).pieces.find((p) => p.key === 'SessionStart').label, 'Decision and task rules');
-  // Quiet tasks from the Tasklist arrive with the next prompt (2026-12-08).
-  assert.strictEqual(s.hooks.UserPromptSubmit[0].hooks[0].command, `node ${ROOT}/core/tasks-inbox.js claude`);
+  assert.strictEqual(m.claudeStatus(r.text, ROOT).pieces.find((p) => p.key === 'SessionStart').label, 'Decision rules');
+  assert.strictEqual(s.hooks.UserPromptSubmit, undefined, 'no prompt hook since the Tasklist went (2026-12-11)');
   assert.strictEqual(s.statusLine.command, `node ${ROOT}/adapters/claude/tap.js --`);
   assert.strictEqual(m.claudeStatus(r.text, ROOT).state, 'connected');
   assert.deepStrictEqual(m.claudeConnect(r.text, ROOT).changes, [], 'connecting again changes nothing');
@@ -93,16 +92,16 @@ test('Claude, a broken settings file is refused, not overwritten', () => {
   assert.throws(() => m.claudeConnect('{ not json', ROOT));
   assert.throws(() => m.claudeStatus('[1,2]', ROOT));
 });
-test('Codex: connect adds six event hooks, the guard, the decision rules and quiet tasks; old ones are pointed here; disconnect keeps yours', () => {
+test('Codex: connect adds six event hooks, the guard and the decision rules; old ones are pointed here; disconnect keeps yours', () => {
   const mine = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'my-stop' }] }],
     SessionStart: [{ hooks: [{ type: 'command', command: `node ${OLD}/adapters/codex/hook.js`, timeout: 5 }] }] } });
   assert.strictEqual(m.codexStatus(mine, ROOT).state, 'partial');
   const r = m.codexConnect(mine, ROOT), s = JSON.parse(r.text);
-  assert.strictEqual(r.changes.length, 9);
+  assert.strictEqual(r.changes.length, 8);
   assert.strictEqual(m.codexStatus(r.text, ROOT).state, 'connected');
   assert.strictEqual(s.hooks.SessionStart.length, 2, 'the old hook was pointed here, not doubled; the rules hook beside it');
   assert.strictEqual(s.hooks.SessionStart[1].hooks[0].command, `node ${ROOT}/core/decisions-context.js codex`);
-  assert.strictEqual(s.hooks.UserPromptSubmit[1].hooks[0].command, `node ${ROOT}/core/tasks-inbox.js codex`);
+  assert.strictEqual(s.hooks.UserPromptSubmit.length, 1, 'only the board\'s event hook: no quiet tasks');
   assert.strictEqual(s.hooks.PreToolUse[0].matcher, 'Bash');
   assert.strictEqual(s.hooks.PreToolUse[0].hooks[0].command, `sh ${ROOT}/core/launch-guard.sh codex`);
   const back = JSON.parse(m.codexDisconnect(r.text).text);
@@ -150,6 +149,31 @@ test('Antigravity: disconnect takes only the board\'s lines out', () => {
   const r = m.agyDisconnect(m.agyConnect(JSON.stringify({ lint }), ROOT).text);
   assert.deepStrictEqual(JSON.parse(r.text), { lint });
   assert.deepStrictEqual(m.agyDisconnect(JSON.stringify({ lint })).changes, []);
+});
+
+// The Tasklist's Quiet tasks hook (retired 2026-12-11): Update until Connect takes it out; Disconnect takes it out too.
+test('a retired Quiet tasks hook shows Update, and Connect or Disconnect takes it out (Claude, Codex, Antigravity)', () => {
+  const quiet = (agent) => ({ hooks: [{ type: 'command', command: `node ${ROOT}/core/tasks-inbox.js ${agent}`, timeout: 5 }] });
+  const claude = JSON.parse(m.claudeConnect('', ROOT).text);
+  claude.hooks.UserPromptSubmit = [quiet('claude'), { hooks: [{ type: 'command', command: 'my-prompt-hook' }] }];
+  assert.strictEqual(m.claudeStatus(JSON.stringify(claude), ROOT).state, 'old');
+  const c = m.claudeConnect(JSON.stringify(claude), ROOT);
+  assert.deepStrictEqual(c.changes, ["UserPromptSubmit: take out a retired hook of the board's"]);
+  assert.deepStrictEqual(JSON.parse(c.text).hooks.UserPromptSubmit, [{ hooks: [{ type: 'command', command: 'my-prompt-hook' }] }]);
+  assert.strictEqual(m.claudeStatus(c.text, ROOT).state, 'connected');
+  assert.ok(!m.claudeDisconnect(JSON.stringify(claude)).text.includes('tasks-inbox'));
+  const codex = JSON.parse(m.codexConnect('', ROOT).text);
+  codex.hooks.UserPromptSubmit.push(quiet('codex'));
+  assert.strictEqual(m.codexStatus(JSON.stringify(codex), ROOT).state, 'old');
+  const x = m.codexConnect(JSON.stringify(codex), ROOT);
+  assert.ok(!x.text.includes('tasks-inbox'));
+  assert.strictEqual(m.codexStatus(x.text, ROOT).state, 'connected');
+  const agy = JSON.parse(m.agyConnect('', ROOT).text);
+  agy.veroboard.PreInvocation.unshift({ type: 'command', command: `sh ${ROOT}/core/node.sh ${ROOT}/core/tasks-inbox.js antigravity`, timeout: 5 });
+  assert.strictEqual(m.agyStatus(JSON.stringify(agy), ROOT).state, 'old');
+  const a = m.agyConnect(JSON.stringify(agy), ROOT);
+  assert.ok(!a.text.includes('tasks-inbox'));
+  assert.strictEqual(m.agyStatus(a.text, ROOT).state, 'connected');
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

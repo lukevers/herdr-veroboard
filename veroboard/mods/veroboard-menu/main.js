@@ -31,17 +31,9 @@ function items(p) {
     ["Open", "terminal", () => run("agent.focus", { terminal: addr })],
     // Its open decisions (props.decisions, from the board; user, 2026-11-20): each opens the Decisions dialog on that one.
     ...(Array.isArray(p?.decisions) ? p.decisions : []).map((d) => [d.title, "mods/veroboard/question.svg", () => openDecision(d.key), d]),
-    // Its open tasks (props.tasks; user, 2026-12-08): each opens the Tasklist on that one.
-    ...(Array.isArray(p?.tasks) ? p.tasks : []).map((d) => [d.title, "mods/veroboard/icons/list-checks.svg", () => openTask(d.id), { ...d, task: true }]),
   ];
 }
 
-// The Tasklist picks up shared "veroboard.taskFocus" (a task id) when it opens, sized as the top bar's ✓ opens it.
-function openTask(id) {
-  setShared("veroboard.taskFocus", id);
-  openOverlay({ mod: "veroboard-tasks", kind: "dialog",
-    width: 0.75, height: 0.75 });
-}
 // The dialog picks up shared "veroboard.decisionFocus" when it opens. 75% of the window each way, as every way of
 // opening it (mod.json says the same, for a notification's mod.open; user, 2026-12-08: "we should only have the big one").
 function openDecision(key) {
@@ -69,8 +61,6 @@ export default class BoardMenu extends View {
     const list = items(props());
     // A divider above the first decision item, only when there is one.
     const firstDecision = list.findIndex((it) => it[3]);
-    // And one above the first task, when decisions come before it (else the line above serves both).
-    const firstTask = list.findIndex((it) => it[3]?.task);
     return v_flex()
       .id("veroboard-menu")
       .track_focus(this.handle)
@@ -87,7 +77,7 @@ export default class BoardMenu extends View {
         else return;
         cx.notify();
       })
-      .children(list.flatMap((it, i) => [...(i === firstDecision || (i === firstTask && firstTask !== firstDecision) ? [div().h(9).flex_none().flex().items_center().px(6)
+      .children(list.flatMap((it, i) => [...(i === firstDecision ? [div().h(9).flex_none().flex().items_center().px(6)
         .child(div().h(1).w_full().bg(t.border))] : []), h_flex()
         .id(`bm-${i}`)
         .h(31)
@@ -103,8 +93,7 @@ export default class BoardMenu extends View {
         .on_click(() => this.choose(i))
         .child(svg(it[1].includes("/") ? it[1] : `mods/veroboard/icons/${it[1]}.svg`).size(14).flex_none()
           // A decision waiting on you gets the Blocked pink icon; one waiting on the agent stays muted.
-          // A task being worked on gets the Working color.
-          .text_color(it[3]?.waiting ? t.blocked : it[3]?.status === "doing" ? t.working : t.muted))
+          .text_color(it[3]?.waiting ? t.blocked : t.muted))
         // One line, cut with … like the other items; the whole title on hover.
         .child(div().flex_1().min_w(0).truncate().when(Boolean(it[3]), (el) => el.tooltip(it[0])).child(it[0]))]));
   }

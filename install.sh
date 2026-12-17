@@ -26,7 +26,9 @@ command -v node >/dev/null 2>&1 || { echo "Node.js is required (node not found):
 [ -d "$APP" ] || { echo "Herdr's home ($APP) not found. Install and open the Herdr app first." >&2; exit 1; }
 
 # The Herdr files: package path → installed path (relative to veroboard/ and $APP).
-ITEMS=(layouts/veroboard.json mods/veroboard mods/veroboard-menu mods/veroboard-toast mods/veroboard-decisions mods/veroboard-tasks)
+ITEMS=(layouts/veroboard.json mods/veroboard mods/veroboard-menu mods/veroboard-toast mods/veroboard-decisions)
+# Mods the board no longer ships (the Tasklist, 2026-12-11): moved aside as <name>.bak-<time> when found.
+RETIRED=(mods/veroboard-tasks)
 # Files only on your side (Herdr adds gpui-kit.d.ts and jsconfig.json to mod folders) don't count.
 differs() { [ -e "$APP/$1" ] || return 1; local out; out="$(diff -rq "veroboard/$1" "$APP/$1" 2>&1 | grep -v "^Only in $APP/" || true)"; [ -n "$out" ]; }
 conflicts=()
@@ -46,6 +48,10 @@ for it in "${ITEMS[@]}"; do
   mkdir -p "$(dirname "$APP/$it")"
   cp -R "veroboard/$it" "$APP/$it"
   echo "Installed: $APP/$it"; changed=1
+done
+for it in "${RETIRED[@]}"; do
+  [ -e "$APP/$it" ] || continue
+  mv "$APP/$it" "$APP/$it.bak-$STAMP"; echo "Retired: moved $APP/$it aside ($it.bak-$STAMP)"; changed=1
 done
 [ $changed -eq 1 ] || echo "Herdr files: already up to date."
 

@@ -173,10 +173,7 @@ export default class Decisions extends View {
     // it, in Open, and take the request so the next opening starts as usual.
     const focus = checking() ? null : shared("veroboard.decisionFocus");
     this.selected = typeof focus === "string" ? focus : null;
-    // An archived one (the Tasklist's link to a decision already answered; user, 2026-12-08) opens in Archive.
-    if (typeof focus === "string" && focus.startsWith("archive:")) this.view = "archive";
     if (focus) setShared("veroboard.decisionFocus", null);
-    this.tasksById = {};
     this.scroll = ScrollHandle.new();
     // The tab row scrolls by our own offset (user, 2026-11-20: many tabs were cut off; a native x-scroll only answered
     // sideways trackpad swipes, not a mouse wheel). Each tab's width is measured to reveal the selected one.
@@ -221,11 +218,6 @@ export default class Decisions extends View {
         this.decisions = JSON.parse(await this.command(["list", "--all"]))
           .sort((a, b) => Number(a.waiting !== "you") - Number(b.waiting !== "you") || a.at - b.at);
         this.archive = JSON.parse(await this.command(["archive", "list", "--all"])).sort((a, b) => b.outcome.at - a.outcome.at);
-        // The tasks decisions link to (--task), for their chip's label. A failed read only drops the labels.
-        if ([...this.decisions, ...this.archive].some(d => d.task)) {
-          try { this.tasksById = Object.fromEntries(JSON.parse(await this.command(["list", "--all", "--json"], "task.js")).map(x => [x.id, x])); }
-          catch { this.tasksById = {}; }
-        }
         this.error = null;
         const keys = new Set(this.decisions.map(keyOf));
         for (const [key, s] of this.drafts) if (!keys.has(key) && !s.busy) { s.input.release(); this.drafts.delete(key); }
@@ -366,15 +358,6 @@ export default class Decisions extends View {
         cx.notify();
       }
     });
-  }
-
-  // Swap this dialog for the Tasklist, on the task (it reads shared "veroboard.taskFocus" when it opens), sized like
-  // the top bar opens it.
-  openTask(id) {
-    setShared("veroboard.taskFocus", id);
-    closeOverlay(props()?.overlay);
-    openOverlay({ mod: "veroboard-tasks", kind: "dialog",
-      width: 0.75, height: 0.75 });
   }
 
   tabMax() { return Math.max(0, this.tabsInnerW - this.tabsOuterW); }
@@ -645,15 +628,6 @@ export default class Decisions extends View {
           .on_click((_e, cx) => { this.headOpen = { ...this.headOpen, [key]: !this.headOpen?.[key] }; cx.notify(); })
           .child(this.headOpen?.[key] ? "⌃" : "⌄"))))
       .child(h_flex().flex_none().gap(6).items_center()
-        // The task it belongs to (decide.js --task; user, 2026-12-08): a click opens the Tasklist on it.
-        .when(Boolean(d.task), el => el.child(h_flex().id(`task-${key}`).h(22).px(8).gap(5).flex_none().items_center().rounded(5).cursor_pointer()
-          .bg(alpha(t.working, "1f")).border(1).border_color(alpha(t.working, "55")).text_color(t.working).text_size(11.5)
-          .hover(st => st.bg(alpha(t.working, "33")))
-          .tooltip(`Part of the task “${this.tasksById[d.task]?.title ?? d.task}”. Open it in the Tasklist.`)
-          .on_click((_e, cx) => { cx.stop_propagation(); this.openTask(d.task); })
-          .child(svg("mods/veroboard/icons/list-checks.svg").size(11).flex_none())
-          .child(div().max_w(140).truncate().child(this.tasksById[d.task]?.short ?? d.task)))
-          .child(div().w(1).h(16).mx(2).flex_none().bg(t.edge)))
         .child(div().max_w(180).truncate().text_size(12).text_color(t.muted).child(name))
         .child(pill(t, d.terminal).font_family("JetBrains Mono"))
         .when(Boolean(a?.space_name), el => el.child(pill(t, a.space_name)))

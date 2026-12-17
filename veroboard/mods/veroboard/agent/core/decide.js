@@ -6,7 +6,7 @@ const path = require("node:path");
 const { diffText } = require("./decision-diff.cjs");
 
 const usage = `Usage:
-  decide.js add --id <id> --title <text> [--task <task id>] [--short <label>] [--context <text>] [--body <text> | --body-file <path> | --body -] [--before <text> | --before-file <path>] [--option <label>]... [--terminal <t>]
+  decide.js add --id <id> --title <text> [--short <label>] [--context <text>] [--body <text> | --body-file <path> | --body -] [--before <text> | --before-file <path>] [--option <label>]... [--terminal <t>]
   decide.js reply <id> --text <text> | --text-file <path> | --text - [--terminal <t>]
   decide.js drop <id> [--terminal <t>]
   decide.js drop --all [--terminal <t>]
@@ -19,8 +19,6 @@ const usage = `Usage:
 
 Terminal defaults to $HC_TERMINAL_ID. Options default to Yes and No.
 --short is a tab label of at most 18 characters; defaults to the title's ticket, PR, or id.
---task links it to a task in the Tasklist (task.js): it shows and can be answered on that task too. Pass it whenever the
-decision is part of a task you track. Re-running add without --task keeps the link; --task "" removes it.
 Replies accept at most 16 KiB of text.
 drop archives a decision as withdrawn.
 archive remove uses the stable file returned by archive list; clear defaults to everything.
@@ -83,6 +81,7 @@ function main() {
   const action = command === "archive" ? args.shift() : null;
   if (command === "archive" && !["list", "clear", "remove"].includes(action)) fail("Use archive list, clear or remove");
   const allowed = {
+    // --task is still taken, and ignored: sessions started before the Tasklist went (2026-12-11) were taught to pass it.
     add: ["id", "title", "task", "short", "context", "body", "body-file", "before", "before-file", "option", "terminal"],
     reply: ["text", "text-file", "terminal"],
     resolve: ["terminal", "outcome", "option", "note"],
@@ -161,11 +160,7 @@ function main() {
     if (Object.hasOwn(opts, "before") && Object.hasOwn(opts, "before-file")) fail("Use --before or --before-file, not both");
     const before = opts["before-file"] !== undefined ? fs.readFileSync(opts["before-file"], "utf8") : opts.before ?? previous?.before;
     if (before !== undefined && Buffer.byteLength(before, "utf8") > 64 * 1024) fail("Before exceeds 64 KiB");
-    // The task it belongs to (user, 2026-12-08: answerable from the Tasklist, and linked both ways).
-    if (opts.task !== undefined && opts.task !== "" && (!/^[a-z0-9][a-z0-9-]*$/.test(opts.task)
-      || !fs.existsSync(path.join(process.env.HOME, ".config/veroboard/state/tasks", `${opts.task}.json`)))) fail(`No task ${opts.task} (task.js list)`);
-    const task = opts.task !== undefined ? opts.task || undefined : previous?.task;
-    write(file, { v: 1, id, terminal, title: opts.title, ...(task ? { task } : {}), short, context, body, ...(before ? { before } : {}), options: labels.length ? labels : ["Yes", "No"],
+    write(file, { v: 1, id, terminal, title: opts.title, short, context, body, ...(before ? { before } : {}), options: labels.length ? labels : ["Yes", "No"],
       at: previous?.at ?? now, updated: now,
       // An update keeps the body it replaced (`previous`), so the dialog can show what changed (user, 2026-11-20).
       thread: previous ? [...previous.thread, { from: "agent", kind: "update", text: "Updated the proposal", at: now,

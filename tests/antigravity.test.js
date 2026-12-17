@@ -90,14 +90,13 @@ test('PostToolUse records the terminals a herdr-app launch opened, and keeps the
   assert.deepStrictEqual(facts().launched, []);
 });
 
-test('an agy another agent ran in the terminal (agy -p from Claude\'s shell) leaves its card, tasks and rules alone', () => {
+test('an agy another agent ran in the terminal (agy -p from Claude\'s shell) leaves its card and rules alone', () => {
   const other = { HC_TEST_FG: 'other' };
   run(hook, [], base({ hookEventName: 'Stop', transcriptPath: transcript(STEPS) }), other);
   assert.ok(!exists('sessions/t7.json'));
   assert.ok(!exists('pings/t7.json'));
   const ctx = path.join(agent, 'core', 'decisions-context.js');
   assert.strictEqual(run(ctx, ['antigravity'], base({ hookEventName: 'SessionStart' }), other).stdout, '');
-  assert.ok(!exists('task-sessions/t7'));
   // Without agy above it at all (a hook run some other way), the same.
   const r = spawnSync(process.execPath, [hook], { input: JSON.stringify(base({ hookEventName: 'Stop' })), encoding: 'utf8',
     env: { PATH: `${fake}:${process.env.PATH}`, HOME: home, HC_TERMINAL_ID: 't7', HC_TEST_FG: 'own' } });
@@ -118,15 +117,13 @@ test('the decision rules arrive as an injected system message, not in a sub-agen
   const out = JSON.parse(r.stdout);
   assert.deepStrictEqual(Object.keys(out), ['injectSteps']);
   assert.match(out.injectSteps[0].systemMessage.systemMessage, /decide\.js add/);
-  assert.strictEqual(fs.readFileSync(path.join(home, '.config/veroboard/state/task-sessions/t7'), 'utf8').trim(), 'c1');
   assert.strictEqual(run(ctx, ['antigravity'], base({ hookEventName: 'SessionStart', conversationId: 'c2' })).stdout, '');
 });
 
-test('quiet tasks are asked for only on a turn\'s first model call', () => {
-  const inbox = path.join(agent, 'core', 'tasks-inbox.js');
-  // Nothing in the inbox: nothing printed either way; the gate is what's tested (task.js inbox would run on 0 only).
-  assert.strictEqual(run(inbox, ['antigravity'], base({ hookEventName: 'PreInvocation', invocationNum: 1 })).stdout, '');
-  assert.strictEqual(run(inbox, ['antigravity'], base({ hookEventName: 'PreInvocation', invocationNum: 0 })).stdout, '');
+test('the retired Quiet tasks hook (sessions started before 2026-12-11 still run it) prints nothing and exits 0', () => {
+  const r = run(path.join(agent, 'core', 'tasks-inbox.js'), ['antigravity'], base({ hookEventName: 'PreInvocation', invocationNum: 0 }));
+  assert.strictEqual(r.stdout, '');
+  assert.strictEqual(r.status, 0);
 });
 
 test('the launch guard prints nothing on a pass (to agy, "{}" would deny the call)', () => {
