@@ -981,7 +981,7 @@ export class SettingsPanel {
       card("codex", "Codex", "Seven hooks. Codex runs hooks only when they're switched on in its config.toml; connecting does that too.",
         f.codex, safe(codexStatus, now.codex),
         now.codex && !codexHooksOn(now.codexToml) ? "Hooks are switched off in ~/.codex/config.toml: Connect switches them on." : "Codex loads hooks when a session starts, and asks you once to trust new ones."),
-      card("antigravity", "Antigravity", "Seven hooks, in a block of their own named veroboard, beside any hooks of yours. No sub-agent rows yet.",
+      card("antigravity", "Antigravity", "Five hooks, in a block of their own named veroboard, beside any hooks of yours. No sub-agent rows yet.",
         f.antigravity, safe(agyStatus, now.antigravity), "Antigravity loads hooks when a session starts: restart running agy sessions to pick them up."),
     ]);
   }
