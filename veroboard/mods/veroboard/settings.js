@@ -51,7 +51,7 @@ const SKELETON = {
   blocked: { asks: [], notAsks: [], nothingForYou: [], todoLabels: [], patterns: { asks: [], notAsks: [] }, disable: [] },
 };
 // The board's display settings: [key, label, help, kind, slider options]. Fallbacks match the package defaults.
-const VIEW_DEFAULTS = { cables: true, cablesThroughCards: 5, contextRamp: [50, 85], stuckTask: 15, stuckShell: 15, stuckMonitor: 30, waitTask: true, waitShell: true, waitMonitor: true, waitHelper: true, decisionBlocks: true, decisionToast: true, decisionSound: false, decisionOrder: "oldest", decisionDiffOpen: true, glow: true, greyWhenSeen: true, doneTimer: true, activeRing: true, toastPlace: "top-right", toastArea: "board", noticeRead: "visit", cableColors: "rainbow" };
+const VIEW_DEFAULTS = { cables: true, cablesThroughCards: 5, contextRamp: [50, 85], stuckTask: 15, stuckShell: 15, stuckMonitor: 30, waitTask: true, waitShell: true, waitMonitor: true, waitHelper: true, decisionBlocks: true, decisionToast: true, decisionSound: false, decisionOrder: "oldest", decisionDiffOpen: true, decisionKeepDays: "30", decisionClosedTabs: "archive", glow: true, greyWhenSeen: true, doneTimer: true, activeRing: true, toastPlace: "top-right", toastArea: "board", noticeRead: "visit", cableColors: "rainbow" };
 // Each group says which tab shows it (user, 2026-11-17: what's about a card goes on the Card tab, under its layout).
 // A group whose settings belong together ({ tight: true }) has no lines between its rows (user, 2026-11-18); Look is tight
 // too: four switches of one kind. Sections are always set apart.
@@ -98,6 +98,11 @@ const DISPLAY = [
   ["Decisions dialog", "decisions", [
     ["decisionOrder", "Tab order", "Decisions waiting on you come first either way; this orders them by when they were asked.", "choice", { choices: [["oldest", "Oldest first"], ["newest", "Newest first"]] }],
     ["decisionDiffOpen", "Show changes open", "When an agent proposes new text for something that exists (a PR body, a ticket), show the changes to the current text open. Off folds them behind ▾.", "switch"],
+  ]],
+  // The board cleans up once an hour (user, 2026-12-17); agent/core/prune.js.
+  ["Cleanup", "decisions", [
+    ["decisionKeepDays", "Keep archived decisions", "Answered, dismissed and withdrawn decisions older than this are deleted for good.", "choice", { choices: [["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["forever", "Forever"]] }],
+    ["decisionClosedTabs", "Decisions from closed tabs", "Once an agent's tab has been closed for a day, its open decisions can't be answered any more. Archive after a day moves them to the archive as withdrawn.", "choice", { choices: [["archive", "Archive after a day"], ["keep", "Keep in Open"]] }],
   ]],
 ];
 const mixHex = (a, b, f) => {

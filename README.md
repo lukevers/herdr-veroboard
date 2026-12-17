@@ -205,7 +205,7 @@ card and pick the decision. The answer goes back to the agent as a message (`hc 
 > db-index-review asks to add an index in production. You asked about checkout, it replied, and **Run it** or **Not now** answers.
 
 - **One tab per decision**, labeled with its ticket, PR or a short name. Those waiting on you come first. **Open** and
-  **Archive** switch lists; the archive keeps the last 200, and you can clear all of it or remove one.
+  **Archive** switch lists. The archive keeps 30 days by default; you can also clear all of it or remove one.
 - **The thread reads like a chat.** The proposal, rendered as markdown (or **Raw**, to select and copy any part), with
   code in its language's colors. Your questions sit on the right, the agent's replies on the left. When the agent
   changes its proposal, "updated the proposal ▾" shows what changed from the version before.
@@ -226,6 +226,8 @@ The rules reach each agent through the `SessionStart` hook that Connect adds. Ag
 | Sound | `decisionSound` | Off | On, Off | Herdr's "blocked" sound for the same events, once however many arrive together. |
 | Tab order | `decisionOrder` | Oldest first | `oldest`, `newest` | Decisions waiting on you come first either way; this orders them by when they were asked. |
 | Show changes open | `decisionDiffOpen` | On | On, Off | Show "Changes to the current text" open. Off folds it behind ▾. |
+| Keep archived decisions | `decisionKeepDays` | 30 days | `7`, `30`, `90`, `forever` | Answered, dismissed and withdrawn decisions older than this are deleted for good. |
+| Decisions from closed tabs | `decisionClosedTabs` | Archive after a day | `archive`, `keep` | When an agent's tab has been closed for a day, its open decisions move to the archive as withdrawn. `keep` leaves them in Open. |
 
 ### Blocked rules
 
@@ -315,6 +317,11 @@ and transcript; its hooks run without your shell's PATH, so they start Node thro
 Hooks from an agy sub-agent, or from an agy another agent ran in its own terminal (`agy -p` from Claude's shell), are
 skipped: only the agy a terminal runs writes to that terminal's card.
 
+Once an hour the board runs `core/prune.js`. A tab that has been missing from Herdr on every run for a full day loses
+its files in `sessions/`, `pings/` and `subagents/`, and its open decisions move to the archive (see Decisions from
+closed tabs). A tab seen again, however long it sat idle, starts over. Archived decisions older than Keep archived
+decisions are deleted.
+
 ### Launch guard
 
 Herdr opens a new tab in the space you're looking at. So when an agent opens a tab for another agent while you view a
@@ -351,7 +358,8 @@ First the gear → **Agents** → **Disconnect** for each agent. Then delete `~/
 `./export.sh` copies your live setup into this folder. Tests: `node tests/agents.test.js`, `node tests/rules.test.js`, `node tests/codex.test.js`, `node tests/antigravity.test.js`, `node tests/guard.test.js`,
 `node tests/topbar.test.js`, `node tests/rows.test.js`, `node tests/view.test.js` and `bash tests/install.test.sh`. The
 decision queue's own: `node veroboard/mods/veroboard/agent/tests/decide.test.cjs`,
-`node veroboard/mods/veroboard/agent/tests/decisions-context.test.cjs` and
-`node veroboard/mods/veroboard-decisions/tests/decisions.test.cjs`.
+`node veroboard/mods/veroboard/agent/tests/decisions-context.test.cjs`,
+`node veroboard/mods/veroboard-decisions/tests/decisions.test.cjs` and the hourly cleanup's
+`node veroboard/mods/veroboard/agent/tests/prune.test.cjs`.
 
 Pairs well with [Dusk](https://github.com/lukevers/herdr-dusk). MIT licensed.

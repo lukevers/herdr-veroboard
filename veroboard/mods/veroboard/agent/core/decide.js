@@ -14,6 +14,7 @@ const usage = `Usage:
   decide.js archive list [--all] [--terminal <t>]
   decide.js archive clear [--terminal <t>]
   decide.js archive remove <file>
+  decide.js archive prune --days <n>
   decide.js note --terminal <t> --id <id> --text <text>
   decide.js list [--all] [--terminal <t>]
 
@@ -22,6 +23,7 @@ Terminal defaults to $HC_TERMINAL_ID. Options default to Yes and No.
 Replies accept at most 16 KiB of text.
 drop archives a decision as withdrawn.
 archive remove uses the stable file returned by archive list; clear defaults to everything.
+archive prune deletes archived decisions that ended more than <n> days ago.
 Example:
   decide.js add --terminal t42 --id post-update --title "Post this update?" --context "Release channel" --body "The release is ready." --option Yes --option No
 
@@ -79,13 +81,13 @@ function main() {
   if (!command || command === "--help") { console.log(usage); return; }
   const archive = path.join(dir, "archive");
   const action = command === "archive" ? args.shift() : null;
-  if (command === "archive" && !["list", "clear", "remove"].includes(action)) fail("Use archive list, clear or remove");
+  if (command === "archive" && !["list", "clear", "remove", "prune"].includes(action)) fail("Use archive list, clear, remove or prune");
   const allowed = {
     // --task is still taken, and ignored: sessions started before the Tasklist went (2026-12-11) were taught to pass it.
     add: ["id", "title", "task", "short", "context", "body", "body-file", "before", "before-file", "option", "terminal"],
     reply: ["text", "text-file", "terminal"],
     resolve: ["terminal", "outcome", "option", "note"],
-    archive: action === "list" ? ["all", "terminal"] : action === "clear" ? ["terminal"] : [],
+    archive: action === "list" ? ["all", "terminal"] : action === "clear" ? ["terminal"] : action === "prune" ? ["days"] : [],
     drop: ["all", "terminal"], note: ["terminal", "id", "text"], list: ["all", "terminal"],
   }[command];
   if (!allowed) fail(`Unknown command: ${command}`);
@@ -137,6 +139,13 @@ function main() {
       if (!name || path.basename(name) !== name || !name.endsWith(".json")) fail("An archived filename is required");
       fs.rmSync(path.join(archive, name), { force: true });
       console.log(`removed ${name} from archive`);
+    } else if (action === "prune") {
+      // The board runs this hourly with Settings → Decisions → Keep archived decisions (user, 2026-12-17).
+      const days = Number(opts.days);
+      if (!Number.isFinite(days) || days < 1) fail("--days must be a number of days, at least 1");
+      const old = archived().filter(x => x.data.outcome.at < now - days * 86400000);
+      for (const x of old) fs.unlinkSync(x.file);
+      console.log(`pruned ${old.length} archived decisions`);
     } else {
       const files = opts.terminal ? all(archive).filter(x => x.data.terminal === opts.terminal).map(x => x.file)
         : (fs.existsSync(archive) ? fs.readdirSync(archive) : []).filter(name => name.endsWith(".json")).map(name => path.join(archive, name));
@@ -190,7 +199,6 @@ function main() {
         ...(opts.note !== undefined ? { note: opts.note } : {}), at: now } });
       fs.unlinkSync(target);
       removed++;
-      for (const old of archived().slice(200)) fs.unlinkSync(old.file);
     }
     console.log(removed ? `${command === "drop" ? "dropped" : "resolved"} ${opts.all ? removed : id} for ${terminal}` : `no decision ${id ?? "found"} for ${terminal}`);
   } else {

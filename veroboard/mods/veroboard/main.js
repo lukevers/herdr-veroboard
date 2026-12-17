@@ -133,6 +133,11 @@ export default class Board extends View {
     if (!props()?.role && !checking()) {
       this.decisionSeen = new Map();
       cx.timer.every(30000, cx => cx.spawn(async cx => { await this.loadDecisions(); cx.notify(); }));
+      // Cleanup (agent/core/prune.js; user, 2026-12-17): hourly, the first run 10 minutes after the board starts, so
+      // Herdr has listed every tab again. Closed tabs' card files and, per Settings → Decisions, their open decisions
+      // go after a full day missing; archived decisions after decisionKeepDays.
+      cx.timer.after(10 * 60000, cx => this.prune(cx));
+      cx.timer.every(60 * 60000, cx => this.prune(cx));
       cx.spawn(async cx => {
         await this.loadDecisions();
         cx.notify();
@@ -214,6 +219,19 @@ export default class Board extends View {
         cx.notify();
       }));
     }
+  }
+  prune(cx) {
+    cx.spawn(async () => {
+      const live = [...new Set([...terminals(), ...agents()].map(x => x.address).filter(Boolean))];
+      if (!live.length) return;
+      const keep = ["7", "30", "90"].includes(VIEW.decisionKeepDays) ? VIEW.decisionKeepDays : VIEW.decisionKeepDays === "forever" ? "forever" : "30";
+      try {
+        const node = await readTextFile(`${home()}/.config/veroboard/state/node-path`).then(x => x.trim(), () => "node");
+        const r = await exec(node || "node", [`${appHome()}/mods/veroboard/agent/core/prune.js`, "--live", live.join(","),
+          "--closed", VIEW.decisionClosedTabs === "keep" ? "keep" : "archive", "--keep-days", keep], { timeout: 60000 });
+        if (r.code !== 0) console.log(`veroboard cleanup: ${r.stderr.trim()}`);
+      } catch (e) { console.log(`veroboard cleanup: ${e?.message ?? e}`); }
+    });
   }
   async loadDecisions() {
     if (this.decisionsLoading) { this.decisionsAgain = true; return; }

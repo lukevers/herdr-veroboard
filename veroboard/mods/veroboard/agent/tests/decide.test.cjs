@@ -274,23 +274,27 @@ try {
     assert.deepEqual(archive("--all"), []);
     assert.ok(get("invalid-resolve"));
   });
-  test("v3: resolve prunes oldest archives globally to 200", () => {
-    const base = get("invalid-resolve"), folder = path.join(dir, "archive");
+  test("resolve keeps every archived decision; archive prune --days deletes by age (user, 2026-12-17)", () => {
+    const base = get("invalid-resolve"), folder = path.join(dir, "archive"), day = 86400000;
     for (let i = 0; i < 201; i++) fs.writeFileSync(path.join(folder, `old-${i}.json`), JSON.stringify({
       ...base, id: `old-${i}`, terminal: i % 2 ? "other" : "t42", outcome: { kind: "withdrawn", at: i },
     }));
+    fs.writeFileSync(path.join(folder, "recent.json"), JSON.stringify({ ...base, id: "recent", outcome: { kind: "answered", at: Date.now() - 29 * day } }));
     ok(["resolve", "invalid-resolve", "--outcome", "dismissed"]);
-    const entries = archive("--all");
-    assert.equal(entries.length, 200);
-    assert.equal(entries[0].id, "invalid-resolve");
-    assert.equal(entries.at(-1).id, "old-2");
-    assert.ok(!fs.existsSync(path.join(folder, "old-0.json")));
-    assert.ok(!fs.existsSync(path.join(folder, "old-1.json")));
+    assert.equal(archive("--all").length, 203, "no count cap any more");
+    assert.equal(ok(["archive", "prune", "--days", "30"], { env: { ...env, HC_TERMINAL_ID: "" } }), "pruned 201 archived decisions");
+    assert.deepEqual(archive("--all").map(d => d.id), ["invalid-resolve", "recent"]);
+    assert.equal(ok(["archive", "prune", "--days", "28"]), "pruned 1 archived decisions");
+    assert.deepEqual(archive("--all").map(d => d.id), ["invalid-resolve"]);
+    bad(["archive", "prune"], /--days must be/);
+    bad(["archive", "prune", "--days", "0"], /--days must be/);
+    bad(["archive", "prune", "--days", "soon"], /--days must be/);
+    bad(["archive", "prune", "--days", "7", "--terminal", "t42"], /Unknown option/);
     assert.deepEqual(list("--all").map(d => d.id), ["collision/a"]);
   });
   test("v3: help documents resolve/archive and withdrawn guidance", () => {
     const help = ok(["--help"]);
-    for (const text of ["resolve <id>", "archive list", "archive clear", "archive remove", "drop archives a decision as withdrawn."])
+    for (const text of ["resolve <id>", "archive list", "archive clear", "archive remove", "archive prune --days", "drop archives a decision as withdrawn."])
       assert.ok(help.includes(text));
   });
   test("v2: help documents short, reply and About decision guidance", () => {
